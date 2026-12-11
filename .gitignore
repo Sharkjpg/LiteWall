@@ -1,0 +1,6 @@
+target/
+*.png
+!assets/**/*.png
+/bench/out/
+/bench/media/
+*.log

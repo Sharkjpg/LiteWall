@@ -1,0 +1,203 @@
+//! LiteWall command line client.
+
+use serde_json::{json, Value};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const USAGE: &str = "LiteWall - native live wallpaper engine
+
+USAGE:
+  litewall set <monitor> <path|folder|workshop:ID> [--fit cover|contain|stretch]
+  litewall clear <monitor>
+  litewall pause | resume | toggle
+  litewall list                    monitors and their wallpapers
+  litewall status [--json]         daemon state, memory, per-monitor playback
+  litewall reload                  re-read config and rebuild surfaces
+  litewall start | stop            start / stop the background daemon
+  litewall snapshot <monitor> <out.png>
+  litewall presets [--type video|scene|web|application] [--json]   Wallpaper Engine presets
+
+<monitor> = 1..N (left to right), primary, all, or DISPLAYn";
+
+fn daemon_exe() -> std::path::PathBuf {
+    let me = std::env::current_exe().unwrap();
+    me.with_file_name("litewalld.exe")
+}
+
+fn ping() -> bool {
+    litewall::ipc::request(&json!({"cmd": "ping"})).is_ok()
+}
+
+fn start_daemon() -> Result<(), String> {
+    if ping() {
+        return Ok(());
+    }
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    std::process::Command::new(daemon_exe())
+        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+        .spawn()
+        .map_err(|e| format!("cannot start {}: {e}", daemon_exe().display()))?;
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+        if ping() {
+            return Ok(());
+        }
+    }
+    Err(format!("daemon did not come up; see {}", litewall::config::log_path().display()))
+}
+
+fn send(req: Value, autostart: bool) -> Result<Value, String> {
+    if autostart {
+        start_daemon()?;
+    }
+    litewall::ipc::request(&req).map_err(|_| "LiteWall daemon is not running (try `litewall start`)".to_string())
+}
+
+fn abs(p: &str) -> String {
+    if p.starts_with("workshop:") {
+        return p.to_string();
+    }
+    let path = Path::new(p);
+    if path.is_absolute() {
+        p.to_string()
+    } else {
+        std::env::current_dir().map(|d| d.join(path).to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string())
+    }
+}
+
+fn print_resp(v: &Value) -> i32 {
+    if let Some(m) = v.get("msg").and_then(|m| m.as_str()) {
+        if v["ok"].as_bool() == Some(true) {
+            println!("{m}");
+        } else {
+            eprintln!("error: {m}");
+        }
+    }
+    if v["ok"].as_bool() == Some(true) { 0 } else { 1 }
+}
+
+fn print_status(v: &Value, full: bool) {
+    if full {
+        println!(
+            "LiteWall pid {}  gpu: {}  {}  uptime {}s",
+            v["pid"], v["gpu"].as_str().unwrap_or("?"),
+            if v["paused"].as_bool() == Some(true) { "PAUSED" } else { "running" },
+            v["uptime_s"]
+        );
+        println!(
+            "memory: working set {:.1} MB, private {:.1} MB (peak WS {:.1} MB); decoders active: {}; occlusion check avg {}us",
+            v["working_set_mb"].as_f64().unwrap_or(0.0), v["private_mb"].as_f64().unwrap_or(0.0),
+            v["peak_working_set_mb"].as_f64().unwrap_or(0.0), v["decoders_active"], v["occlusion_avg_us"]
+        );
+    }
+    for m in v["monitors"].as_array().cloned().unwrap_or_default() {
+        let size = &m["size"];
+        println!(
+            "{}: {:<9} {}x{} @{}Hz{}  {}",
+            m["index"], m["device"].as_str().unwrap_or(""), size[0], size[1], m["refresh_hz"],
+            if m["primary"].as_bool() == Some(true) { " (primary)" } else { "" },
+            m["wallpaper"].as_str().unwrap_or("-")
+        );
+        if full {
+            if let Some(c) = m["content"].as_str() {
+                println!("     {c}");
+            }
+            let state = match (m["covered"].as_str(), m["playing"].as_bool()) {
+                (Some(c), _) => format!("covered ({c}) - frozen"),
+                (None, Some(true)) => "playing".into(),
+                (None, Some(false)) => "paused".into(),
+                _ => "idle".into(),
+            };
+            println!("     state: {state}, presents: {}", m["presents"]);
+            if let Some(e) = m["error"].as_str() {
+                println!("     ERROR: {e}");
+            }
+        }
+    }
+}
+
+fn run(args: &[String]) -> Result<i32, String> {
+    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let has = |name: &str| args.iter().any(|a| a == name);
+    let pos: Vec<&String> = {
+        let mut v = Vec::new();
+        let mut skip = false;
+        for a in args.iter().skip(1) {
+            if skip { skip = false; continue; }
+            if a == "--fit" || a == "--type" { skip = true; continue; }
+            if a.starts_with("--") { continue; }
+            v.push(a);
+        }
+        v
+    };
+    let Some(cmd) = pos.first().map(|s| s.as_str()) else {
+        println!("{USAGE}");
+        return Ok(0);
+    };
+    match cmd {
+        "set" => {
+            if pos.len() < 3 {
+                return Err("usage: litewall set <monitor> <path> [--fit cover|contain|stretch]".into());
+            }
+            let mut req = json!({"cmd": "set", "monitor": pos[1], "path": abs(pos[2])});
+            if let Some(f) = flag("--fit") {
+                req["fit"] = json!(f);
+            }
+            Ok(print_resp(&send(req, true)?))
+        }
+        "clear" => Ok(print_resp(&send(json!({"cmd": "clear", "monitor": pos.get(1).map(|s| s.as_str()).unwrap_or("all")}), false)?)),
+        "pause" | "resume" | "toggle" | "reload" => Ok(print_resp(&send(json!({"cmd": cmd}), cmd == "resume")?)),
+        "stop" | "quit" => match litewall::ipc::request(&json!({"cmd": "quit"})) {
+            Ok(v) => Ok(print_resp(&v)),
+            Err(_) => {
+                println!("daemon not running");
+                Ok(0)
+            }
+        },
+        "start" => {
+            start_daemon()?;
+            println!("LiteWall daemon running");
+            Ok(0)
+        }
+        "list" | "status" => {
+            let v = send(json!({"cmd": "status"}), false)?;
+            if has("--json") {
+                println!("{}", serde_json::to_string_pretty(&v).unwrap());
+            } else {
+                print_status(&v, cmd == "status");
+            }
+            Ok(0)
+        }
+        "snapshot" => {
+            if pos.len() < 3 {
+                return Err("usage: litewall snapshot <monitor> <out.png>".into());
+            }
+            Ok(print_resp(&send(json!({"cmd": "snapshot", "monitor": pos[1], "out": abs(pos[2])}), false)?))
+        }
+        "occlusion" => {
+            let v = send(json!({"cmd": "occlusion"}), false)?;
+            println!("{}", serde_json::to_string_pretty(&v).unwrap());
+            Ok(0)
+        }
+        "presets" => litewall::we::cli_presets(flag("--type").as_deref(), has("--json")),
+        "help" | "-h" | "--help" => {
+            println!("{USAGE}");
+            Ok(0)
+        }
+        other => Err(format!("unknown command '{other}'\n\n{USAGE}")),
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    match run(&args) {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+    }
+}

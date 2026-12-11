@@ -1,0 +1,133 @@
+//! Persistent configuration (%APPDATA%\LiteWall\config.json, override with LITEWALL_CONFIG).
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    /// Fill the monitor, cropping overflow (default, like Wallpaper Engine).
+    #[default]
+    Cover,
+    /// Letterbox to fit entirely.
+    Contain,
+    /// Ignore aspect ratio.
+    Stretch,
+}
+
+impl std::str::FromStr for Fit {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "cover" | "fill" => Ok(Fit::Cover),
+            "contain" | "fit" => Ok(Fit::Contain),
+            "stretch" => Ok(Fit::Stretch),
+            o => Err(format!("unknown fit '{o}' (cover|contain|stretch)")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Assignment {
+    /// File path, folder containing a project.json, or `workshop:<id>`.
+    pub path: String,
+    #[serde(default)]
+    pub fit: Fit,
+}
+
+fn default_threshold() -> f64 {
+    0.97
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Config {
+    #[serde(default)]
+    pub paused: bool,
+    /// Keyed by monitor device short name (e.g. "DISPLAY2").
+    #[serde(default)]
+    pub monitors: BTreeMap<String, Assignment>,
+    /// Extra local preset folders (each subfolder with a project.json is a preset).
+    #[serde(default)]
+    pub presets_dirs: Vec<PathBuf>,
+    /// Extra workshop content folders (…\workshop\content\431960). Auto-detected ones are added.
+    #[serde(default)]
+    pub workshop_dirs: Vec<PathBuf>,
+    /// Wallpaper Engine install dir (the one containing `assets\`). Auto-detected if unset.
+    #[serde(default)]
+    pub we_install: Option<PathBuf>,
+    #[serde(default = "default_threshold")]
+    pub occlusion_threshold: f64,
+    /// Optional global FPS cap for animated content (0 = native content rate).
+    #[serde(default)]
+    pub fps_cap: u32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            paused: false,
+            monitors: BTreeMap::new(),
+            presets_dirs: vec![],
+            workshop_dirs: vec![],
+            we_install: None,
+            occlusion_threshold: default_threshold(),
+            fps_cap: 0,
+        }
+    }
+}
+
+pub fn config_path() -> PathBuf {
+    if let Ok(p) = std::env::var("LITEWALL_CONFIG") {
+        return PathBuf::from(p);
+    }
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    base.join("LiteWall").join("config.json")
+}
+
+pub fn log_path() -> PathBuf {
+    if let Ok(p) = std::env::var("LITEWALL_LOG") {
+        return PathBuf::from(p);
+    }
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    base.join("LiteWall").join("litewall.log")
+}
+
+impl Config {
+    pub fn load() -> Config {
+        let p = config_path();
+        match std::fs::read_to_string(&p) {
+            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
+                crate::log::warn(&format!("config {} unreadable ({e}); using defaults", p.display()));
+                Config::default()
+            }),
+            Err(_) => Config::default(),
+        }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let p = config_path();
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let tmp = p.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self).unwrap())?;
+        std::fs::rename(&tmp, &p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn roundtrip_and_defaults() {
+        let c: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(c, Config::default());
+        let mut c = Config::default();
+        c.monitors.insert("DISPLAY1".into(), Assignment { path: "a.mp4".into(), fit: Fit::Contain });
+        let s = serde_json::to_string(&c).unwrap();
+        assert_eq!(serde_json::from_str::<Config>(&s).unwrap(), c);
+        assert_eq!("fill".parse::<Fit>().unwrap(), Fit::Cover);
+        assert!("x".parse::<Fit>().is_err());
+    }
+}
