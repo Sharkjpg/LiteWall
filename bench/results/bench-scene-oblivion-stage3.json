@@ -1,0 +1,37 @@
+﻿{
+    "date":  "2026-12-11T01:06:37",
+    "gpu":  "AMD Radeon RX 9070 XT",
+    "video":  "workshop:1372945451",
+    "monitor":  "DISPLAY2 2560x1440 @210Hz",
+    "seconds":  30.3,
+    "presented_fps":  30.06,
+    "content":  "scene \u0027Oblivion\u0027 [1920x1080, 6 layers drawn, 12 effects active, 4 warnings, animated]",
+    "cpu_percent_machine":  0.139,
+    "cpu_percent_core":  3.35,
+    "logical_cores":  24,
+    "peak_working_set_mb":  7.82,
+    "avg_working_set_mb":  7.65,
+    "peak_private_mb":  592.45,
+    "private_10s_windows":  [
+                                592.39,
+                                592.39,
+                                592.42
+                            ],
+    "ram_monotonic_climb":  false,
+    "gpu_engine_avg_pct":  {
+                               "3d":  7.45,
+                               "compute 0":  0,
+                               "compute 1":  0,
+                               "copy":  0,
+                               "high priority 3d":  0,
+                               "high priority compute":  0,
+                               "security 1":  0,
+                               "timer 0":  0,
+                               "true audio 0":  0,
+                               "true audio 1":  0,
+                               "video codec 0":  0,
+                               "video jpeg 0":  0
+                           },
+    "max_cpu_percent":  2,
+    "pass":  true
+}

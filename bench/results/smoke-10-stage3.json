@@ -1,0 +1,100 @@
+{
+  "errors": 0,
+  "gpu": "AMD Radeon RX 9070 XT",
+  "ok": 10,
+  "panics": 0,
+  "presets_indexed": 234,
+  "results": [
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1177716220\\Sequence 01.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=0] (load 72 ms, mean luma 63)",
+      "id": "1177716220",
+      "ms": 602,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s3\\1177716220.png",
+      "status": "ok",
+      "title": "H3H3 dance windows 10",
+      "type": "video"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1345100339\\noire_night_v2.mp4 [H264 3440x1440 30.0fps, hw-decode, shown=16 dropped=0] (load 19 ms, mean luma 13)",
+      "id": "1345100339",
+      "ms": 541,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s3\\1345100339.png",
+      "status": "ok",
+      "title": "Noire night",
+      "type": "video"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1607607917\\aye.mp4 [H264 480x360 30.0fps, hw-decode, shown=16 dropped=0] (load 4 ms, mean luma 147)",
+      "id": "1607607917",
+      "ms": 527,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s3\\1607607917.png",
+      "status": "ok",
+      "title": "Water Ice Salt Aye",
+      "type": "video"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\2544742554\\vid.mp4 [H264 1920x1080 59.9fps, hw-decode, shown=31 dropped=0] (load 19 ms, mean luma 0)",
+      "id": "2544742554",
+      "ms": 536,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s3\\2544742554.png",
+      "status": "ok",
+      "title": "Escape from Tarkov GTA IV loading screen",
+      "type": "video"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\828722349\\switzerland_alps_mountains_night_beautiful_landscape_windy_1920x1080.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=0] (load 4 ms, mean luma 47)",
+      "id": "828722349",
+      "ms": 522,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s3\\828722349.png",
+      "status": "ok",
+      "title": "Alps Mountains - Windy & Snowing",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Duck Walking' [1920x1080, 1 layers drawn, 0 effects active, 0 warnings, animated] (load 184 ms, mean luma 68)",
+      "id": "1084199771",
+      "ms": 727,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s3\\1084199771.png",
+      "status": "ok",
+      "title": "Duck Walking",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Thanos 4K' [3840x2160, 1 layers drawn, 7 effects active, 1 warnings, animated] (load 263 ms, mean luma 116)",
+      "id": "1616704944",
+      "ms": 798,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s3\\1616704944.png",
+      "status": "ok",
+      "title": "Thanos 4K",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Blue Space' [3840x1080, 1 layers drawn, 5 effects active, 4 warnings, animated] (load 165 ms, mean luma 60)",
+      "id": "2089556889",
+      "ms": 690,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s3\\2089556889.png",
+      "status": "ok",
+      "title": "Blue Space",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'cyberpunk edgerunners' [3840x2160, 22 layers drawn, 5 effects active, 12 warnings, animated] (load 201 ms, mean luma 46)",
+      "id": "2885492021",
+      "ms": 737,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s3\\2885492021.png",
+      "status": "ok",
+      "title": "cyberpunk edgerunners",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Wireframe F-14 (reactive)' [1920x1080, 1 layers drawn, 3 effects active, 0 warnings, animated] (load 102 ms, mean luma 18)",
+      "id": "3521003583",
+      "ms": 625,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s3\\3521003583.png",
+      "status": "ok",
+      "title": "Wireframe F-14 (reactive)",
+      "type": "scene"
+    }
+  ],
+  "tested": 10
+}

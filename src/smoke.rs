@@ -75,7 +75,7 @@ pub fn run(opts: &SmokeOpts) -> Result<serde_json::Value, String> {
             }
             gfx.begin(&rtv, 1920, 1080, [0.0, 0.0, 0.0, 1.0]);
             let now = Instant::now();
-            c.draw(&gfx, &DrawTarget { rtv: &rtv, w: 1920, h: 1080, fit: Fit::Cover, time: c.time(now) });
+            c.draw(&gfx, &DrawTarget { rtv: &rtv, w: 1920, h: 1080, fit: Fit::Cover, time: c.time(now), screen: [0; 4] });
             let (w, h, px) = gfx.readback_rgba(&tex)?;
             let png = opts.out.join(format!("{}.png", p.id));
             // Small thumbnails keep the report light.

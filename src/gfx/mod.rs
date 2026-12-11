@@ -68,6 +68,7 @@ pub struct Gfx {
     vs: ID3D11VertexShader,
     ps_rgba: ID3D11PixelShader,
     ps_yuv: ID3D11PixelShader,
+    ps_blend: ID3D11PixelShader,
     cb: ID3D11Buffer,
     pub sampler_linear: ID3D11SamplerState,
     pub sampler_wrap: ID3D11SamplerState,
@@ -163,6 +164,9 @@ impl Gfx {
             device.CreatePixelShader(&psa, None, Some(&mut ps_rgba)).map_err(werr("CreatePixelShader"))?;
             let mut ps_yuv = None;
             device.CreatePixelShader(&psy, None, Some(&mut ps_yuv)).map_err(werr("CreatePixelShader"))?;
+            let psb = compile(include_str!("blend.hlsl"), "blend.hlsl", "ps_blend", "ps_4_0")?;
+            let mut ps_blend = None;
+            device.CreatePixelShader(&psb, None, Some(&mut ps_blend)).map_err(werr("CreatePixelShader(blend)"))?;
 
             let cbd = D3D11_BUFFER_DESC {
                 ByteWidth: std::mem::size_of::<QuadCB>().next_multiple_of(16) as u32,
@@ -227,6 +231,7 @@ impl Gfx {
                 vs: vs.unwrap(),
                 ps_rgba: ps_rgba.unwrap(),
                 ps_yuv: ps_yuv.unwrap(),
+                ps_blend: ps_blend.unwrap(),
                 cb: cb.unwrap(),
                 sampler_linear,
                 sampler_wrap,
@@ -282,6 +287,18 @@ impl Gfx {
         }
     }
 
+    /// Bind a render target + viewport without clearing (resume drawing after offscreen passes).
+    pub fn bind_target(&self, rtv: &ID3D11RenderTargetView, w: u32, h: u32) {
+        unsafe {
+            self.ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+            let vp = D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: w as f32, Height: h as f32, MinDepth: 0.0, MaxDepth: 1.0 };
+            self.ctx.RSSetViewports(Some(&[vp]));
+            self.ctx.RSSetState(&self.raster);
+            self.ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            self.ctx.IASetInputLayout(None);
+        }
+    }
+
     pub fn set_blend(&self, b: Blend) {
         unsafe {
             match b {
@@ -316,6 +333,24 @@ impl Gfx {
             self.ctx.PSSetShaderResources(0, Some(srvs));
             self.ctx.PSSetSamplers(0, Some(&[Some(sampler.clone())]));
             self.ctx.Draw(4, 0);
+        }
+    }
+
+    /// Draw a layer quad with a WE colour blend mode against `screen` (a copy of the target).
+    pub fn draw_blend_mode(&self, cb: &QuadCB, mode: i32, layer: &ID3D11ShaderResourceView, screen: &ID3D11ShaderResourceView, tw: u32, th: u32) {
+        let mut c = *cb;
+        c.yuv[0] = [mode as f32, 1.0 / tw.max(1) as f32, 1.0 / th.max(1) as f32, 0.0];
+        self.upload_cb(&self.cb, &c);
+        unsafe {
+            self.ctx.OMSetBlendState(None, None, 0xffff_ffff);
+            self.ctx.VSSetShader(&self.vs, None);
+            self.ctx.VSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            self.ctx.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            self.ctx.PSSetShader(&self.ps_blend, None);
+            self.ctx.PSSetShaderResources(0, Some(&[Some(layer.clone()), Some(screen.clone())]));
+            self.ctx.PSSetSamplers(0, Some(&[Some(self.sampler_linear.clone())]));
+            self.ctx.Draw(4, 0);
+            self.ctx.PSSetShaderResources(0, Some(&[None, None]));
         }
     }
 
@@ -456,6 +491,39 @@ mod tests {
         let d = |r: &[f32; 4]| r.iter().zip(v.iter()).map(|(a, b)| a * b).sum::<f32>();
         [d(&m[0]), d(&m[1]), d(&m[2])]
     }
+    /// GPU test: WE colour blend modes against a known background (skips without a GPU).
+    #[test]
+    fn blend_modes_on_gpu() {
+        let Ok(gfx) = Gfx::new() else { return };
+        let (tex, rtv, _) = gfx.render_texture(4, 4, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap();
+        let (_, white) = gfx.texture_rgba(1, 1, &[255, 255, 255, 255], false).unwrap();
+        let (_, layer) = gfx.texture_rgba(1, 1, &[128, 255, 0, 255], false).unwrap();
+        let (_, layer_half) = gfx.texture_rgba(1, 1, &[128, 255, 0, 128], false).unwrap();
+        let (bg_tex, bg_rtv, bg_srv) = gfx.render_texture(4, 4, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap();
+        // background colour (0.5, 0.5, 1.0)
+        gfx.begin(&bg_rtv, 4, 4, [0.0; 4]);
+        let mut cb = QuadCB::default();
+        cb.tint = [0.5, 0.5, 1.0, 1.0];
+        gfx.draw_quad(&cb, Pixel::Rgba, &[Some(white.clone())], &gfx.sampler_linear);
+        let _ = bg_tex;
+        let run = |mode: i32, l: &ID3D11ShaderResourceView| -> [u8; 4] {
+            gfx.begin(&rtv, 4, 4, [0.0; 4]);
+            gfx.draw_blend_mode(&QuadCB::default(), mode, l, &bg_srv, 4, 4);
+            let (_, _, px) = gfx.readback_rgba(&tex).unwrap();
+            [px[0], px[1], px[2], px[3]]
+        };
+        let near = |a: [u8; 4], b: [u8; 3]| a.iter().zip(b.iter()).all(|(x, y)| (*x as i32 - *y as i32).abs() <= 3);
+        // layer = (0.502, 1, 0)
+        assert!(near(run(0, &layer), [128, 255, 0]), "normal {:?}", run(0, &layer));
+        assert!(near(run(2, &layer), [64, 128, 0]), "multiply {:?}", run(2, &layer));
+        assert!(near(run(7, &layer), [191, 255, 255]), "screen {:?}", run(7, &layer));
+        assert!(near(run(9, &layer), [255, 255, 255]), "add {:?}", run(9, &layer));
+        assert!(near(run(18, &layer), [0, 128, 255]), "difference {:?}", run(18, &layer));
+        // 50% alpha multiply = lerp(bg, multiply, 0.5)
+        // bg (0.5,0.5,1), multiply (0.25,0.5,0) → lerp 0.5 = (0.375,0.5,0.5)
+        assert!(near(run(2, &layer_half), [96, 128, 128]), "multiply 50% {:?}", run(2, &layer_half));
+    }
+
     #[test]
     fn yuv_black_white_limited() {
         let m = yuv_matrix(709, false);

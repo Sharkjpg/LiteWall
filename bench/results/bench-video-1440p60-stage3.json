@@ -1,0 +1,40 @@
+﻿{
+    "date":  "2026-12-11T01:13:47",
+    "gpu":  "AMD Radeon RX 9070 XT",
+    "video":  "G:\\Software\\AIware\\LiteWall\\bench\\media\\h264_1440p60.mp4",
+    "monitor":  "DISPLAY2 2560x1440 @210Hz",
+    "seconds":  60.7,
+    "presented_fps":  59.96,
+    "content":  "video G:\\Software\\AIware\\LiteWall\\bench\\media\\h264_1440p60.mp4 [H264 2560x1440 60.0fps, hw-decode, shown=3831 dropped=0]",
+    "cpu_percent_machine":  0.064,
+    "cpu_percent_core":  1.55,
+    "logical_cores":  24,
+    "peak_working_set_mb":  21.04,
+    "avg_working_set_mb":  16.59,
+    "peak_private_mb":  189,
+    "private_10s_windows":  [
+                                182.78,
+                                183.15,
+                                185.66,
+                                184.29,
+                                184.55,
+                                183.68
+                            ],
+    "ram_monotonic_climb":  false,
+    "gpu_engine_avg_pct":  {
+                               "3d":  1.43,
+                               "compute 0":  0,
+                               "compute 1":  0,
+                               "copy":  0,
+                               "high priority 3d":  0,
+                               "high priority compute":  0,
+                               "security 1":  0,
+                               "timer 0":  0,
+                               "true audio 0":  0,
+                               "true audio 1":  0,
+                               "video codec 0":  12.06,
+                               "video jpeg 0":  0
+                           },
+    "max_cpu_percent":  2,
+    "pass":  true
+}

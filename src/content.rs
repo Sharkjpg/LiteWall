@@ -12,6 +12,8 @@ pub struct DrawTarget<'a> {
     pub fit: Fit,
     /// Seconds since content start (for shader time uniforms).
     pub time: f32,
+    /// Monitor rectangle in virtual-screen pixels (for cursor parallax). Zero = unknown.
+    pub screen: [i32; 4],
 }
 
 pub trait Content {

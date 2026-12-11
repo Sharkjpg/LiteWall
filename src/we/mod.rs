@@ -5,6 +5,7 @@ pub mod pkg;
 pub mod project;
 pub mod render;
 pub mod scene;
+pub mod shader;
 pub mod steam;
 pub mod tex;
 pub mod vfs;

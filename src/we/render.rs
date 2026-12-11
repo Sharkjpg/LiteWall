@@ -90,6 +90,42 @@ fn upload_bc(gfx: &Gfx, fmt: DXGI_FORMAT, mips: &[tex::Mip], bytes_per_block: u3
     Ok(v.unwrap())
 }
 
+fn mip_chain_ok(mips: &[tex::Mip]) -> bool {
+    let Some(m0) = mips.first() else { return false };
+    let (mut w, mut h) = (m0.width, m0.height);
+    for m in mips {
+        if m.width != w || m.height != h {
+            return false;
+        }
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+    }
+    true
+}
+
+fn upload_rgba_chain(gfx: &Gfx, mips: &[tex::Mip], levels: &[Vec<u8>]) -> Result<ID3D11ShaderResourceView, String> {
+    let init: Vec<D3D11_SUBRESOURCE_DATA> = mips
+        .iter()
+        .zip(levels)
+        .map(|(m, d)| D3D11_SUBRESOURCE_DATA { pSysMem: d.as_ptr() as *const _, SysMemPitch: m.width * 4, SysMemSlicePitch: 0 })
+        .collect();
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: mips[0].width,
+        Height: mips[0].height,
+        MipLevels: levels.len() as u32,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_IMMUTABLE,
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let mut t = None;
+    unsafe { gfx.device.CreateTexture2D(&desc, Some(init.as_ptr()), Some(&mut t)) }.map_err(|e| format!("CreateTexture2D(rgba chain): {e}"))?;
+    gfx.srv(&t.unwrap(), DXGI_FORMAT_R8G8B8A8_UNORM)
+}
+
 /// Check that a BC mip chain is well-formed for D3D (sizes and payload lengths).
 fn bc_chain_ok(fmt: TexFormat, mips: &[tex::Mip]) -> bool {
     if mips.is_empty() || mips[0].width % 4 != 0 || mips[0].height % 4 != 0 {
@@ -131,10 +167,18 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
             h0 = m0.height;
             gfx.texture_rgba(m0.width, m0.height, &rgba, true)?.1
         } else {
-            let rgba = t.mip_to_rgba(m0).ok_or_else(|| format!("unsupported texture format {:?}", t.format))?;
             w0 = m0.width;
             h0 = m0.height;
-            gfx.texture_rgba(m0.width, m0.height, &rgba, true)?.1
+            // Use the file's own mip chain as an IMMUTABLE texture: no GenerateMips, no
+            // render-target flag (which made drivers keep extra backing memory).
+            let chain: Option<Vec<Vec<u8>>> = mip_chain_ok(img).then(|| img.iter().map(|m| t.mip_to_rgba(m)).collect::<Option<Vec<_>>>()).flatten();
+            match chain {
+                Some(levels) if levels.len() > 1 => upload_rgba_chain(gfx, img, &levels)?,
+                _ => {
+                    let rgba = t.mip_to_rgba(m0).ok_or_else(|| format!("unsupported texture format {:?}", t.format))?;
+                    gfx.texture_rgba(m0.width, m0.height, &rgba, true)?.1
+                }
+            }
         };
         srvs.push(srv);
     }
@@ -178,6 +222,32 @@ pub fn texture_path(name: &str) -> String {
     }
 }
 
+/// Scene-space parallax offset (per unit layer depth) for a cursor at `c` (virtual-screen px)
+/// on a monitor `rect` [l,t,r,b]. Layers move against the cursor; amount 1.0 shifts by 5% of
+/// the scene size when the cursor is at a monitor edge.
+pub fn parallax_from(c: (f32, f32), rect: [i32; 4], amount: f32, w: f32, h: f32) -> (f32, f32) {
+    let [l, tp, r, b] = rect;
+    let u = ((c.0 - l as f32) / (r - l).max(1) as f32).clamp(0.0, 1.0) - 0.5;
+    let v = ((c.1 - tp as f32) / (b - tp).max(1) as f32).clamp(0.0, 1.0) - 0.5;
+    let a = amount * 0.1;
+    (-u * a * w, v * a * h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parallax_math() {
+        let r = [0, 0, 2560, 1440];
+        assert_eq!(parallax_from((1280.0, 720.0), r, 1.0, 1920.0, 1080.0), (0.0, 0.0));
+        let (x, y) = parallax_from((2560.0, 0.0), r, 1.0, 1920.0, 1080.0);
+        // cursor top-right → layers shift left and down (against the cursor; scene y is up)
+        assert!((x + 96.0).abs() < 1e-3 && (y + 54.0).abs() < 1e-3, "{x},{y}");
+        // Cursor on another monitor clamps to the edge.
+        assert_eq!(parallax_from((-500.0, 720.0), r, 0.5, 1000.0, 1000.0), (25.0, 0.0));
+    }
+}
+
 pub struct SceneContent {
     pub title: String,
     pub desc: SceneDesc,
@@ -191,6 +261,9 @@ pub struct SceneContent {
     next: Instant,
     pub warnings: Vec<String>,
     pub effects: super::effects::EffectStack,
+    /// Smoothed cursor position (virtual-screen pixels) for camera parallax.
+    cursor: Option<(f32, f32)>,
+    last_update: Instant,
 }
 
 impl SceneContent {
@@ -254,6 +327,8 @@ impl SceneContent {
             next: now,
             warnings,
             effects,
+            cursor: None,
+            last_update: now,
         })
     }
 
@@ -288,6 +363,19 @@ impl SceneContent {
         }
     }
 
+    /// Camera parallax: scene-space offset per unit of layer parallax depth.
+    fn parallax_offset(&self, t: &DrawTarget) -> Option<(f32, f32)> {
+        if !self.desc.camera_parallax {
+            return None;
+        }
+        let (cx, cy) = self.cursor?;
+        let [l, tp, r, b] = t.screen;
+        if r <= l || b <= tp {
+            return None;
+        }
+        Some(parallax_from((cx, cy), t.screen, self.desc.parallax_amount, self.desc.width, self.desc.height))
+    }
+
     pub fn camera_offset(&self, time: f32) -> (f32, f32) {
         if !self.desc.camera_shake {
             return (0.0, 0.0);
@@ -313,8 +401,31 @@ impl Content for SceneContent {
     }
 
     fn update(&mut self, _gfx: &Gfx, now: Instant) -> Result<bool, String> {
-        if !self.animated || !self.playing {
+        if !self.playing {
             return Ok(false);
+        }
+        let mut parallax_changed = false;
+        if self.desc.camera_parallax {
+            let dt = now.saturating_duration_since(self.last_update).as_secs_f32();
+            self.last_update = now;
+            let mut p = windows::Win32::Foundation::POINT::default();
+            if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) }.is_ok() {
+                let target = (p.x as f32, p.y as f32);
+                let cur = self.cursor.get_or_insert(target);
+                // Exponential follow with WE's "parallax delay" as the time constant.
+                let k = 1.0 - (-dt / self.desc.parallax_delay.max(0.01)).exp();
+                let (nx, ny) = (cur.0 + (target.0 - cur.0) * k, cur.1 + (target.1 - cur.1) * k);
+                if (nx - cur.0).abs() > 0.05 || (ny - cur.1).abs() > 0.05 {
+                    parallax_changed = true;
+                }
+                *cur = (nx, ny);
+            }
+        }
+        if !self.animated {
+            if now >= self.next {
+                self.next = now + self.frame_interval;
+            }
+            return Ok(parallax_changed);
         }
         if now >= self.next {
             self.next += self.frame_interval;
@@ -327,7 +438,7 @@ impl Content for SceneContent {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        (self.animated && self.playing).then_some(self.next)
+        ((self.animated || self.desc.camera_parallax) && self.playing).then_some(self.next)
     }
 
     fn draw(&mut self, gfx: &Gfx, t: &DrawTarget) {
@@ -335,6 +446,7 @@ impl Content for SceneContent {
         let to_ndc = self.scene_to_ndc(t);
         let (sx, sy) = self.camera_offset(time);
         let to_ndc = to_ndc.mul(&Affine::translate(sx, sy));
+        let parallax = self.parallax_offset(t);
         // Clear colour over the scene rectangle.
         let c = self.desc.clear;
         let mut cb = Self::quad_for(&to_ndc.mul(&Affine::translate(self.desc.width / 2.0, self.desc.height / 2.0)), self.desc.width, self.desc.height);
@@ -342,10 +454,20 @@ impl Content for SceneContent {
         gfx.set_blend(Blend::Opaque);
         gfx.draw_quad(&cb, Pixel::Rgba, &[Some(self.white.clone())], &gfx.sampler_linear);
 
-        let drawable: Vec<usize> = self.desc.drawable().map(|(i, _)| i).collect();
+        let drawable: Vec<usize> = self
+            .desc
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.visible && (l.kind != LayerKind::Compose || self.effects.has_layer(l.id)))
+            .map(|(i, _)| i)
+            .collect();
         for i in drawable {
             let l = &self.desc.layers[i];
-            let world = self.desc.world(i);
+            let mut world = self.desc.world(i);
+            if let Some((px, py)) = parallax {
+                world = Affine::translate(px * l.parallax_depth[0], py * l.parallax_depth[1]).mul(&world);
+            }
             let m = to_ndc.mul(&world);
             let (srv, uv, w, h) = match l.kind {
                 LayerKind::Solid => (self.white.clone(), [0.0, 0.0, 1.0, 1.0], l.size[0], l.size[1]),
@@ -355,19 +477,36 @@ impl Content for SceneContent {
                     let (w, h) = if l.size[0] > 0.0 { (l.size[0], l.size[1]) } else { (gt.width as f32, gt.height as f32) };
                     (gt.srvs[img].clone(), uv, w, h)
                 }
-                LayerKind::Compose => continue,
+                LayerKind::Compose => {
+                    // Effects applied to whatever is already drawn underneath this layer.
+                    let (w, h) = if l.size[0] > 0.0 { (l.size[0], l.size[1]) } else { (self.desc.width, self.desc.height) };
+                    let (mut w, mut h, mut m) = (w, h, m);
+                    if l.origin[0] == 0.0 && l.origin[1] == 0.0 && l.parent.is_none() {
+                        // fullscreenlayer: covers the whole scene regardless of origin.
+                        w = self.desc.width;
+                        h = self.desc.height;
+                        m = to_ndc.mul(&Affine::translate(w / 2.0, h / 2.0));
+                    }
+                    let Some(screen) = self.effects.copy_screen(gfx, t) else { continue };
+                    gfx.bind_target(t.rtv, t.w, t.h);
+                    let (x0, y0) = m.apply(-w / 2.0, h / 2.0);
+                    let (x1, y1) = m.apply(w / 2.0, -h / 2.0);
+                    let uv = [(x0 + 1.0) / 2.0, (1.0 - y0) / 2.0, (x1 + 1.0) / 2.0, (1.0 - y1) / 2.0];
+                    let tint = [1.0, 1.0, 1.0, l.alpha.clamp(0.0, 1.0)];
+                    self.effects.draw_layer(gfx, l.id, &screen, uv, &m, w, h, tint, Blend::Alpha, 0, time, t);
+                    continue;
+                }
             };
             let b = l.brightness;
             let tint = [l.color[0] * b, l.color[1] * b, l.color[2] * b, l.alpha.clamp(0.0, 1.0)];
             if self.effects.has_layer(l.id) {
-                self.effects.draw_layer(gfx, l.id, &srv, uv, &m, w, h, tint, Self::blend_of(l.blend), time, t);
+                self.effects.draw_layer(gfx, l.id, &srv, uv, &m, w, h, tint, Self::blend_of(l.blend), l.color_blend_mode, time, t);
                 continue;
             }
             let mut cb = Self::quad_for(&m, w, h);
             cb.uvr = uv;
             cb.tint = tint;
-            gfx.set_blend(Self::blend_of(l.blend));
-            gfx.draw_quad(&cb, Pixel::Rgba, &[Some(srv)], &gfx.sampler_linear);
+            self.effects.composite(gfx, t, &cb, &srv, Self::blend_of(l.blend), l.color_blend_mode);
         }
         gfx.set_blend(Blend::Opaque);
         let _ = &self.vfs;

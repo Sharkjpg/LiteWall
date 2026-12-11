@@ -16,6 +16,7 @@ USAGE:
   litewall start | stop            start / stop the background daemon
   litewall snapshot <monitor> <out.png>
   litewall presets [--type video|scene|web|application] [--json]   Wallpaper Engine presets
+  litewall shaders                 compile every stock WE effect, report coverage
   litewall smoke [--count N | --all] [--type video|scene] [--out DIR]   headless preset smoke test
 
 <monitor> = 1..N (left to right), primary, all, or DISPLAYn";
@@ -208,6 +209,22 @@ fn run(args: &[String]) -> Result<i32, String> {
                 r["tested"], r["presets_indexed"], r["ok"], r["errors"], r["panics"], opts.out.join("report.json").display()
             );
             Ok(if r["panics"].as_u64() == Some(0) { 0 } else { 1 })
+        }
+        "shaders" => {
+            let cfg = litewall::config::Config::load();
+            let d = litewall::we::steam::discover(&cfg);
+            let assets = d.assets_dir().ok_or("Wallpaper Engine assets/ not found")?;
+            let gfx = litewall::gfx::Gfx::new()?;
+            let r = litewall::we::effects::coverage(&gfx, &assets);
+            let ok = r.iter().filter(|(_, x)| x.is_ok()).count();
+            for (n, x) in &r {
+                match x {
+                    Ok(p) => println!("ok    {n:<22} {p} pass(es)"),
+                    Err(e) => println!("SKIP  {n:<22} {}", e.chars().take(150).collect::<String>()),
+                }
+            }
+            println!("shader coverage: {ok}/{} stock effects compile", r.len());
+            Ok(0)
         }
         "presets" => litewall::we::cli_presets(flag("--type").as_deref(), has("--json")),
         "help" | "-h" | "--help" => {

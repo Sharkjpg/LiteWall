@@ -90,6 +90,7 @@ pub struct Daemon {
     ignore_occlusion: bool,
     device_lost: bool,
     ws_trimmed: bool,
+    trim_after_load: Option<Instant>,
     occ_checks: u64,
     occ_time: Duration,
     hooks: Vec<HWINEVENTHOOK>,
@@ -212,6 +213,7 @@ impl Daemon {
             ignore_occlusion: opts.ignore_occlusion,
             device_lost: false,
             ws_trimmed: false,
+            trim_after_load: None,
             occ_checks: 0,
             occ_time: Duration::ZERO,
             hooks,
@@ -274,6 +276,7 @@ impl Daemon {
             let content = loader::load(&self.load_ctx(), spec)?;
             crate::info!("loaded {} in {:?}: {}", key, t0.elapsed(), content.describe());
             self.slots.insert(key.clone(), Slot { content, playing: true, paused_since: None, trimmed: false });
+            self.trim_after_load = Some(Instant::now() + Duration::from_secs(2));
         }
         Ok(key)
     }
@@ -367,7 +370,7 @@ impl Daemon {
         self.gfx.begin(&s.rtv, s.w, s.h, clear);
         if let Some(slot) = s.key.as_ref().and_then(|k| self.slots.get_mut(k)) {
             let time = slot.content.time(now);
-            let t = DrawTarget { rtv: &s.rtv, w: s.w, h: s.h, fit: s.fit, time };
+            let t = DrawTarget { rtv: &s.rtv, w: s.w, h: s.h, fit: s.fit, time, screen: [s.mon.rect.left, s.mon.rect.top, s.mon.rect.right, s.mon.rect.bottom] };
             slot.content.draw(&self.gfx, &t);
         }
         let hr = unsafe { s.swap.Present(0, DXGI_PRESENT(0)) };
@@ -388,7 +391,7 @@ impl Daemon {
         self.gfx.begin(&rtv, s.w, s.h, [0.0, 0.0, 0.0, 1.0]);
         if let Some(slot) = s.key.as_ref().and_then(|k| self.slots.get_mut(k)) {
             let time = slot.content.time(now);
-            let t = DrawTarget { rtv: &rtv, w: s.w, h: s.h, fit: s.fit, time };
+            let t = DrawTarget { rtv: &rtv, w: s.w, h: s.h, fit: s.fit, time, screen: [s.mon.rect.left, s.mon.rect.top, s.mon.rect.right, s.mon.rect.bottom] };
             slot.content.draw(&self.gfx, &t);
         }
         let (w, h, px) = self.gfx.readback_rgba(&tex)?;
@@ -664,6 +667,16 @@ impl Daemon {
             .values()
             .all(|s| (!s.playing && s.trimmed) || (s.playing && s.content.next_deadline().is_none()))
             && !self.surfaces.iter().any(|s| s.dirty && s.covered.is_none() && s.key.is_some());
+        // Loading (texture decode, shader compilation) leaves a large transient working set;
+        // trim once shortly after every load even when content keeps animating.
+        if self.trim_after_load.is_some_and(|t| now >= t) {
+            self.trim_after_load = None;
+            unsafe {
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
+            let (ws, private, _) = mem_info();
+            crate::info!("post-load trim: working set {:.1} MB (private {:.1} MB)", ws as f64 / 1048576.0, private as f64 / 1048576.0);
+        }
         if all_idle && !self.ws_trimmed && now.duration_since(self.started) > Duration::from_secs(2) {
             unsafe {
                 let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
@@ -678,6 +691,9 @@ impl Daemon {
             next = next.min(*t);
         }
         if let Some(t) = next_trim {
+            next = next.min(t);
+        }
+        if let Some(t) = self.trim_after_load {
             next = next.min(t);
         }
         let trim_check = self.started + Duration::from_secs(3);
