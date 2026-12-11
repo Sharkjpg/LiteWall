@@ -16,6 +16,7 @@ USAGE:
   litewall start | stop            start / stop the background daemon
   litewall snapshot <monitor> <out.png>
   litewall presets [--type video|scene|web|application] [--json]   Wallpaper Engine presets
+  litewall smoke [--count N | --all] [--type video|scene] [--out DIR]   headless preset smoke test
 
 <monitor> = 1..N (left to right), primary, all, or DISPLAYn";
 
@@ -37,6 +38,9 @@ fn start_daemon() -> Result<(), String> {
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     std::process::Command::new(daemon_exe())
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| format!("cannot start {}: {e}", daemon_exe().display()))?;
     let t0 = Instant::now();
@@ -127,7 +131,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         let mut skip = false;
         for a in args.iter().skip(1) {
             if skip { skip = false; continue; }
-            if a == "--fit" || a == "--type" { skip = true; continue; }
+            if a == "--fit" || a == "--type" || a == "--count" || a == "--out" { skip = true; continue; }
             if a.starts_with("--") { continue; }
             v.push(a);
         }
@@ -181,6 +185,29 @@ fn run(args: &[String]) -> Result<i32, String> {
             let v = send(json!({"cmd": "occlusion"}), false)?;
             println!("{}", serde_json::to_string_pretty(&v).unwrap());
             Ok(0)
+        }
+        "smoke" => {
+            use litewall::we::project::PresetType;
+            let types: Vec<PresetType> = match flag("--type").as_deref() {
+                Some("video") => vec![PresetType::Video],
+                Some("scene") => vec![PresetType::Scene],
+                _ => vec![PresetType::Video, PresetType::Scene],
+            };
+            let opts = litewall::smoke::SmokeOpts {
+                count: flag("--count").and_then(|c| c.parse().ok()).unwrap_or(10),
+                all: has("--all"),
+                out: flag("--out").map(Into::into).unwrap_or_else(litewall::smoke::out_dir_default),
+                types,
+            };
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            }
+            let r = litewall::smoke::run(&opts)?;
+            println!(
+                "smoke: tested {} of {} indexed presets: ok={} errors={} panics={}  report: {}",
+                r["tested"], r["presets_indexed"], r["ok"], r["errors"], r["panics"], opts.out.join("report.json").display()
+            );
+            Ok(if r["panics"].as_u64() == Some(0) { 0 } else { 1 })
         }
         "presets" => litewall::we::cli_presets(flag("--type").as_deref(), has("--json")),
         "help" | "-h" | "--help" => {

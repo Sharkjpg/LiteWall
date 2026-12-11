@@ -1,0 +1,81 @@
+{
+ "presets_indexed": 234,
+ "tested": 192,
+ "ok": 180,
+ "errors": 12,
+ "panics": 0,
+ "gpu": "AMD Radeon RX 9070 XT",
+ "errors_detail": [
+  {
+   "id": "3358966387",
+   "type": "scene",
+   "detail": "scene 'Red Wings' has no drawable layers (1 skipped)"
+  },
+  {
+   "id": "3449595825",
+   "type": "scene",
+   "detail": "scene '麻匪 波纹 16:9 16:10 21:9 32:9' has no drawable layers (3 skipped)"
+  },
+  {
+   "id": "764162681",
+   "type": "scene",
+   "detail": "scene 'Jake' has no drawable layers (1 skipped)"
+  },
+  {
+   "id": "arsenal",
+   "type": "scene",
+   "detail": "scene 'Arsenal' has no drawable layers (3 skipped)"
+  },
+  {
+   "id": "audiophile",
+   "type": "scene",
+   "detail": "scene 'Audiophile' has no drawable layers (4 skipped)"
+  },
+  {
+   "id": "demon_core",
+   "type": "scene",
+   "detail": "scene 'Demon Core' has no drawable layers (4 skipped)"
+  },
+  {
+   "id": "dna_fragment",
+   "type": "scene",
+   "detail": "scene 'DNA Fragment' has no drawable layers (6 skipped)"
+  },
+  {
+   "id": "fantasticcar",
+   "type": "scene",
+   "detail": "scene 'Fantastic Car' has no drawable layers (4 skipped)"
+  },
+  {
+   "id": "neon_sunset",
+   "type": "scene",
+   "detail": "scene 'Neon Sunset' has no drawable layers (3 skipped)"
+  },
+  {
+   "id": "ricepod",
+   "type": "scene",
+   "detail": "scene 'Ricepod' has no drawable layers (7 skipped)"
+  },
+  {
+   "id": "shimmering_particles",
+   "type": "scene",
+   "detail": "scene 'Shimmering Particles' has no drawable layers (4 skipped)"
+  },
+  {
+   "id": "techno",
+   "type": "scene",
+   "detail": "scene 'Techno' has no drawable layers (4 skipped)"
+  }
+ ],
+ "by_type": {
+  "scene": {
+   "ok": 145,
+   "fail": 12
+  },
+  "video": {
+   "ok": 35,
+   "fail": 0
+  }
+ },
+ "scene_warning_counts_total": 2120
+}

@@ -1,10 +1,29 @@
 # LiteWall — HANDOFF
 
-_Last updated: Stage 1 complete._
+_Last updated: Stage 2 complete._
 
 ## Current stage
-**Stage 1 (core engine, local media, tray/CLI, occlusion) — DONE, committed.**
-Next: Stage 2 (Steam Workshop scanner, project.json index, .pkg/.tex, static scene layers).
+**Stage 1 — DONE.** **Stage 2 (Workshop scanner, project.json index, .pkg/.tex, 2D scene layers) — DONE, committed.**
+Next: Stage 3 (shader/effect pipeline from WE `assets/`, blend modes, scroll/shake/blur/ripple/parallax).
+
+## Stage 2 results
+- Discovery: Steam path from registry + `libraryfolders.vdf`; found workshop dirs on `D:\Steam Library` and
+  `G:\SteamLibrary` (both have 431960), WE install chosen by newest mtime (`D:\...\wallpaper_engine\assets`).
+- Index: **234 presets** (deduped across libraries): 157 scene, 35 video, 21 web, 21 "preset" (property
+  presets that depend on another workshop item), 1 unreadable (folder without project.json).
+  `litewall presets [--type T] [--json]`. Web → flagged unsupported; application → never launched.
+- `litewall set <mon> workshop:<id>` plays video presets natively and renders scene presets.
+- `.pkg` (PKGV0001..0024) lazy reader, `.tex` (TEXV0005 / TEXB0001-0004, LZ4, RGBA8888/DXT1/3/5/RG88/R8,
+  embedded PNG/JPEG, sprite-sheet TEXS frames). BC textures uploaded compressed (BC1/2/3).
+- Scene: ortho size, clear colour, image + solid layers, parent hierarchy, angles (radians), scale,
+  alpha/colour/brightness, translucent/additive/opaque blending, sprite-sheet animation, camera shake.
+- **Smoke test (headless, offscreen device, `litewall smoke`)**:
+  - 10-preset mix (5 video + 5 scene): 10/10 ok, 0 panics — `bench/results/smoke-10-stage2.json`
+  - all 192 video+scene presets: **180 ok, 12 graceful errors, 0 panics** — `bench/results/smoke-all-stage2.json`
+    (all 35 videos ok; the 12 errors are scenes with no drawable 2D layer: particle-only, 3D model,
+    or legacy TEXV0004 textures). Thumbnails visually checked for 4 scenes (correct orientation/layering).
+- Known Stage-2 gaps: particles, text, 3D models, puppet warps, MP4 textures, audio-bars layers (a
+  cyberpunk scene shows static white bars where an audio visualiser should be), effects (Stage 3).
 
 ## Machine this was built/tested on
 RX 9070 XT (RDNA4), Ryzen 9 5900X (24 logical cores), Windows build 26300 (24H2+ desktop layout).
@@ -61,6 +80,6 @@ after ~3 cycles — not a per-switch leak, but worth investigating; see Known is
 - `bench/bench.ps1`, `tests/occlusion_live.ps1`, `scripts/devenv.sh` (isolated dev instance)
 
 ## Exact next steps
-1. Stage 2: `src/we/` — Steam library discovery (libraryfolders.vdf), WE install `assets/`,
-   project.json index + `litewall presets`, play `video` presets, refuse `application`.
-2. `.pkg` unpacker + `.tex` decoder with unit tests; render static scene image layers.
+1. Stage 3: `src/we/shader.rs` (started, not yet in the module tree) translates WE's GLSL dialect to
+   HLSL (include inlining, combos via D3DPreprocess, uniform reflection). Next: `effects.rs` pass/FBO
+   pipeline, then `litewall shaders` to compile every `assets/effects/*` and report coverage.

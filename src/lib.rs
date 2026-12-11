@@ -14,5 +14,6 @@ pub mod loader;
 pub mod media;
 pub mod monitors;
 pub mod occlusion;
+pub mod smoke;
 pub mod tray;
 pub mod we;

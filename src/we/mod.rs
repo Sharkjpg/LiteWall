@@ -1,12 +1,125 @@
-//! Wallpaper Engine preset support (Stage 2+).
+//! Wallpaper Engine preset support: discovery, project.json index, .pkg/.tex, scenes.
+
+pub mod effects;
+pub mod pkg;
+pub mod project;
+pub mod render;
+pub mod scene;
+pub mod steam;
+pub mod tex;
+pub mod vfs;
 
 use crate::content::Content;
 use crate::loader::LoadCtx;
+use project::{Preset, PresetType, Source, Support};
+use std::path::{Path, PathBuf};
 
-pub fn load_preset(_ctx: &LoadCtx, spec: &str) -> Result<Box<dyn Content>, String> {
-    Err(format!("Wallpaper Engine presets are not supported yet: {spec}"))
+/// Resolve `workshop:<id>` or a folder path to a preset.
+pub fn resolve(cfg: &crate::config::Config, spec: &str) -> Result<(Preset, steam::Discovery), String> {
+    let d = steam::discover(cfg);
+    let s = spec.trim().trim_matches('"');
+    let dir: PathBuf = if let Some(id) = s.strip_prefix("workshop:") {
+        let id = id.trim();
+        let mut found = None;
+        for w in d.workshop_dirs.iter().chain(d.we_project_dirs.iter()).chain(d.local_dirs.iter()) {
+            if w.join(id).join("project.json").is_file() {
+                found = Some(w.join(id));
+                break;
+            }
+        }
+        found.ok_or_else(|| format!("workshop item {id} not found in {} workshop folder(s)", d.workshop_dirs.len()))?
+    } else {
+        PathBuf::from(s)
+    };
+    let bytes = std::fs::read(dir.join("project.json")).map_err(|e| format!("{}: no project.json ({e})", dir.display()))?;
+    let p = project::parse_project(&dir, &bytes, Source::Local)?;
+    Ok((p, d))
 }
 
-pub fn cli_presets(_ty: Option<&str>, _json: bool) -> Result<i32, String> {
-    Err("preset indexing arrives in stage 2".into())
+pub fn load_preset(ctx: &LoadCtx, spec: &str) -> Result<Box<dyn Content>, String> {
+    load_preset_depth(ctx, spec, 0)
+}
+
+fn load_preset_depth(ctx: &LoadCtx, spec: &str, depth: u32) -> Result<Box<dyn Content>, String> {
+    let (p, d) = resolve(ctx.cfg, spec)?;
+    crate::info!("preset {} '{}' type={} dir={}", p.id, p.title, p.kind.as_str(), p.dir.display());
+    match &p.kind {
+        PresetType::Video => {
+            let f = p.entry_path().ok_or("video preset without a file")?;
+            crate::loader::load_file(ctx, &f)
+        }
+        PresetType::Scene => {
+            let content = load_scene(ctx, &p, d.assets_dir().as_deref())?;
+            Ok(Box::new(content))
+        }
+        PresetType::Preset => {
+            let dep = p.dependency.clone().ok_or("preset without dependency")?;
+            if depth > 2 {
+                return Err("preset dependency chain too deep".into());
+            }
+            load_preset_depth(ctx, &format!("workshop:{dep}"), depth + 1)
+        }
+        _ => match p.support() {
+            Support::No(why) => Err(format!("{} '{}': unsupported: {why}", p.id, p.title)),
+            _ => Err(format!("{}: unsupported", p.id)),
+        },
+    }
+}
+
+pub fn load_scene(ctx: &LoadCtx, p: &Preset, assets: Option<&Path>) -> Result<render::SceneContent, String> {
+    let file = p.file.clone().unwrap_or_else(|| "scene.json".into());
+    // The package is named after the entry file: scene.json -> scene.pkg, gifscene.json -> gifscene.pkg.
+    let stem = Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "scene".into());
+    let pkg_path = [p.dir.join(format!("{stem}.pkg")), p.dir.join("scene.pkg")].into_iter().find(|p| p.is_file());
+    let pkg = match pkg_path {
+        Some(pp) => Some(pkg::Pkg::open(&pp)?),
+        None => None,
+    };
+    if assets.is_none() {
+        crate::warn!("Wallpaper Engine assets/ folder not found; scenes using shared assets will be incomplete");
+    }
+    let vfs = vfs::Vfs::new(Some(&p.dir), pkg, assets);
+    let scene_json = vfs.read_json(&file)?;
+    let desc = scene::parse_scene(&scene_json, &vfs);
+    let fps = if ctx.cfg.fps_cap > 0 { ctx.cfg.fps_cap } else { 30 };
+    render::SceneContent::load(ctx.gfx, &p.title, desc, vfs, fps)
+}
+
+pub fn cli_presets(ty: Option<&str>, json_out: bool) -> Result<i32, String> {
+    let cfg = crate::config::Config::load();
+    let d = steam::discover(&cfg);
+    let idx = project::Index::build(&d);
+    let filtered: Vec<&Preset> = idx.presets.iter().filter(|p| ty.is_none_or(|t| p.kind.as_str().eq_ignore_ascii_case(t))).collect();
+    if json_out {
+        let v: Vec<serde_json::Value> = filtered
+            .iter()
+            .map(|p| {
+                serde_json::json!({
+                    "id": p.id, "title": p.title, "type": p.kind.as_str(), "dir": p.dir, "file": p.file,
+                    "preview": p.preview, "dependency": p.dependency, "tags": p.tags,
+                    "support": match p.support() { Support::Yes => "yes".to_string(), Support::Partial(s) => format!("partial: {s}"), Support::No(s) => format!("no: {s}") },
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+            "workshop_dirs": d.workshop_dirs, "we_install": d.we_install, "presets": v, "errors": idx.errors
+        })).unwrap());
+        return Ok(0);
+    }
+    println!("Workshop folders: {}", d.workshop_dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+    println!("Wallpaper Engine assets: {}", d.assets_dir().map(|p| p.display().to_string()).unwrap_or_else(|| "not found".into()));
+    let mut counts = std::collections::BTreeMap::new();
+    for p in &filtered {
+        *counts.entry(p.kind.as_str().to_string()).or_insert(0) += 1;
+        let mark = match p.support() {
+            Support::Yes => "  ",
+            Support::Partial(_) => "~ ",
+            Support::No(_) => "x ",
+        };
+        let title: String = p.title.chars().take(60).collect();
+        println!("{mark}{:<11} {:<12} {}", p.id, p.kind.as_str(), title);
+    }
+    println!("{} presets {:?}; {} unreadable. Use: litewall set <monitor> workshop:<id>", filtered.len(), counts, idx.errors.len());
+    println!("legend: '~' partial support, 'x' unsupported (web needs a browser; application never launched)");
+    Ok(0)
 }
