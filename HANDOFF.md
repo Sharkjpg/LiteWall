@@ -51,6 +51,10 @@ Same command and units as above. CLI midpoint timing, sample validity, endpoint 
 - 8bbdb3a: full D3D compiler diagnostics now retained, including successful builds.
 - cda51a2: 2385178420 CRT scanline pass no longer collides with built-in mod. 20→21 active effects in smoke; compare scanline spacing, intensity and movement. Clock still unsupported; pulse/tint X3571 warnings. Remaining Phase 1 gaps are open, no official pixel-level sign-off.
 
+### Phase 3 scoped efficiency pass
+
+Per-pass uniforms persist instead of deep cloning. Refresh dynamic values, including dimensions per target, in place; keep authored defaults. Eight active SRV/sampler slots now use stack arrays. `cargo test --offline --lib globals_reuse_storage` failed on replaced storage before, passed after with changed time, width, texel size and unchanged authored alpha. 73 debug tests passed, 5 opt-in. No performance claim until measurement. MF decoder array (12 slices in video.log) still uses one GPU copy; no CPU readback in normal playback. No format/color conversion substitution. Other hot allocations, independent caps, strict zero-copy, long-run leaks and official parity remain open.
+
 ## Current stage
 **Stages 1–3 + Stage 4 step 11 (particles) DONE, plus a full fidelity pass. Pushed; release
 v0.2.0 (`LiteWall-v0.2.0-win64.zip`) on GitHub.** Next: step 12 WASAPI loopback audio FFT,
