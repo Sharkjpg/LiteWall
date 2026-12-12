@@ -150,7 +150,9 @@ const PRELUDE: &str = r#"
 #define atan lw_atan
 #define lessThan(a, b) ((a) < (b))
 #define greaterThan(a, b) ((a) > (b))
+#ifndef LW_AUTHORED_SCALAR_MOD
 float lw_mod(float x, float y) { return x - y * floor(x / y); }
+#endif
 float2 lw_mod(float2 x, float2 y) { return x - y * floor(x / y); }
 float3 lw_mod(float3 x, float3 y) { return x - y * floor(x / y); }
 float4 lw_mod(float4 x, float4 y) { return x - y * floor(x / y); }
@@ -332,6 +334,16 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &VaryingSlots) -> Trans
     let mut h = String::new();
     if has_inverse_fn(&body) {
         h.push_str("#define LW_HAS_INVERSE 1\n");
+    }
+    // Keep author-defined scalar mod semantics without removing vector overloads.
+    if body.lines().any(|line| {
+        let Some((name, args)) = line.split_once('(') else { return false };
+        if !name.split_whitespace().eq(["float", "mod"]) { return false; }
+        let Some((args, rest)) = args.split_once(')') else { return false };
+        !rest.trim_start().starts_with(';') && args.split(',').map(|a| a.split_whitespace().next())
+            .eq([Some("float"), Some("float")])
+    }) {
+        h.push_str("#define LW_AUTHORED_SCALAR_MOD 1\n");
     }
     h.push_str(PRELUDE);
     let uses_fragcoord = body.contains("gl_FragCoord");
@@ -820,6 +832,14 @@ mod tests {
             "diagnostics", "main", "ps_5_0",
         ).unwrap_err();
         assert!(error.contains("warning") && error.contains("missing_variable"), "{error}");
+    }
+
+    #[test]
+    fn authored_scalar_mod_can_coexist_with_vector_mod() {
+        let source = "float mod(float a, float b) { return a - b * floor(a / b); }\n\
+                      void main() { gl_FragColor = mod(vec4(2.0), 3.0) * mod(5.0, 3.0); }";
+        let ft = translate(source, Stage::Pixel, &varying_slots(&[source]));
+        compile_hlsl(&ft.hlsl, "scalar-mod", "lw_ps_main", "ps_5_0").unwrap();
     }
 
     #[test]
