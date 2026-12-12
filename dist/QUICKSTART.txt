@@ -29,6 +29,8 @@ Quick start (open a terminal in this folder)
   litewall pause | resume                   pause or resume everything
   litewall clear all                        back to the normal Windows wallpaper
   litewall stop                             quit the daemon (same as tray -> Quit)
+  litewall web on                           allow web wallpapers (opt-in, uses WebView2)
+  litewall compat                           grade every wallpaper green / yellow / red
 
 `set` starts the daemon automatically. Your choices are remembered
 (%APPDATA%\LiteWall\config.json) and restored the next time litewalld.exe starts.
@@ -41,8 +43,12 @@ What is supported
   * Rendering pauses automatically (0% GPU) on any monitor covered by a maximized or
     fullscreen window, e.g. games.
 
+  * "web" presets, once you opt in (litewall web on, or the checkbox in litewall-ui).
+    They run in Microsoft Edge WebView2, capped at 50 MB of RAM and 30 fps, and are
+    suspended while covered. No audio input or mouse interaction.
+
 Not supported (the preset is skipped with a clear message, nothing is launched)
-  * "web" presets (would need a browser engine) and "application" presets (never run, for safety)
+  * "application" presets (never run, for safety)
   * 3D scenes made of .mdl models, text layers, SceneScript (JavaScript) logic,
     audio-reactive motion (shows as if silent), sound playback.
 

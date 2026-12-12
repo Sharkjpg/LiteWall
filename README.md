@@ -2,7 +2,8 @@
 
 Ultra-lightweight native live wallpaper engine for Windows 11 — a near-zero-overhead
 replacement for Wallpaper Engine's video/image wallpapers, written in Rust on raw
-Win32 + Direct3D 11 + Media Foundation. No Electron, no CEF, no WebView2.
+Win32 + Direct3D 11 + Media Foundation. No Electron or CEF. Web wallpapers are an
+opt-in that borrows the WebView2 runtime already built into Windows 11.
 
 * **Per-monitor D3D11 swapchains** parented behind the desktop icons (WorkerW; handles
   the Windows 11 24H2+ layout where WorkerW is a child of Progman).
@@ -18,6 +19,34 @@ Win32 + Direct3D 11 + Media Foundation. No Electron, no CEF, no WebView2.
 * **Seamless looping**, same wallpaper on several monitors shares one decoder.
 * **Tray icon** (pause/resume, reload, open log, quit) and a fast **CLI** over a named pipe.
 * **Wallpaper Engine presets**: see the stage notes in `HANDOFF.md`.
+* **Compatibility grades**: every wallpaper is tagged green (works fully), yellow (works,
+  with listed differences) or red (won't run), in the browser and via `litewall compat`.
+* **Opt-in web wallpapers** (`litewall web on`, or the checkbox in the browser): see below.
+
+## Web wallpapers (opt-in)
+
+Off by default. When on, `"type": "web"` wallpapers run in Microsoft Edge WebView2 (preinstalled
+on Windows 11), with these limits to keep the cost low:
+
+* **RAM budget, 50 MB by default** (`"web_memory_mb"` in config.json; `0` = unlimited). It covers
+  LiteWall plus all of its WebView2 processes, as Task Manager's "Memory" column counts them.
+  Windows enforces it with hard working-set caps on the WebView2 processes, plus a trim when
+  the total still goes over. Only one renderer is used: cross-site iframes share it, and
+  networking and the GPU run inside the browser process. Pages whose working memory is
+  larger than the budget cost more CPU (Windows keeps paging them back in); raise
+  `web_memory_mb` for those.
+* **30 fps cap** for `requestAnimationFrame` (or the display's own FPS cap). Pages that animate
+  with timers keep their own speed.
+* **Covered or paused** displays hide and suspend their page: 0% CPU and GPU, and memory is
+  trimmed to a few MB. A manual Pause keeps a still of the page on the desktop, the same way
+  paused videos do.
+* The Wallpaper Engine web API is shimmed: pages receive their properties (including property
+  presets) through `wallpaperPropertyListener`. Audio visualisers get no audio, mouse input
+  isn't forwarded, and user-chosen files and folders aren't supported. These show up as
+  yellow grades.
+* Pages run sandboxed. They have network access (some fetch weather/maps), but popups,
+  downloads and permission prompts are blocked. The profile lives in
+  `%LOCALAPPDATA%\LiteWall\WebView2`.
 
 ## Download
 

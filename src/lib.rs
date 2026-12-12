@@ -4,6 +4,7 @@
 
 #[macro_use]
 pub mod log;
+pub mod compat;
 pub mod config;
 pub mod content;
 pub mod daemon;
@@ -17,3 +18,4 @@ pub mod occlusion;
 pub mod smoke;
 pub mod tray;
 pub mod we;
+pub mod web;

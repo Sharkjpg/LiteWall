@@ -73,6 +73,8 @@ pub struct EffectStack {
     screen_copy: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, u32, u32)>,
     active: usize,
     pub skipped: Vec<String>,
+    /// Shaders that read the audio spectrum; they render as if silent.
+    pub audio: Vec<String>,
     /// Preset user properties, for material `usershadervalues` (property → shader constant).
     user_props: serde_json::Map<String, serde_json::Value>,
 }
@@ -141,6 +143,7 @@ impl EffectStack {
             screen_copy: None,
             active: 0,
             skipped: vec![],
+            audio: vec![],
             user_props: Default::default(),
         }
     }
@@ -443,7 +446,17 @@ impl EffectStack {
             }
             slots.push((slot, src_t));
         }
-        // Audio reactivity is off until Stage 4.
+        // Audio reactivity is off until Stage 4. Only report shaders whose audio path is
+        // actually enabled: either via the combo, or unconditionally (no combo declared).
+        let reads_audio =
+            src.vert.contains("g_AudioSpectrum") || src.frag.contains("g_AudioSpectrum");
+        let enabled = match combos.get("AUDIOPROCESSING") {
+            Some(v) => *v != 0,
+            None => !src.combos.iter().any(|c| c.combo == "AUDIOPROCESSING"),
+        };
+        if reads_audio && enabled && !self.audio.contains(&shader_name) {
+            self.audio.push(shader_name.clone());
+        }
         combos.insert("AUDIOPROCESSING".into(), 0);
 
         let key = format!("{shader_name}|{combos:?}");

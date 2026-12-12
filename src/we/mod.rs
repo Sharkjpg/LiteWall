@@ -54,10 +54,24 @@ pub fn resolve(
 }
 
 pub fn load_preset(ctx: &LoadCtx, spec: &str) -> Result<Box<dyn Content>, String> {
-    load_preset_depth(ctx, spec, 0)
+    load_preset_depth(ctx, spec, 0, serde_json::Map::new())
 }
 
-fn load_preset_depth(ctx: &LoadCtx, spec: &str, depth: u32) -> Result<Box<dyn Content>, String> {
+/// A property preset's own values (`"preset": {name: value}` in project.json).
+pub fn preset_overrides(p: &Preset) -> serde_json::Map<String, serde_json::Value> {
+    std::fs::read(p.dir.join("project.json"))
+        .ok()
+        .and_then(|b| project::parse_json_lenient(&b).ok())
+        .and_then(|v| v.get("preset").and_then(|x| x.as_object()).cloned())
+        .unwrap_or_default()
+}
+
+fn load_preset_depth(
+    ctx: &LoadCtx,
+    spec: &str,
+    depth: u32,
+    mut overrides: serde_json::Map<String, serde_json::Value>,
+) -> Result<Box<dyn Content>, String> {
     let (p, d) = resolve(ctx.cfg, spec)?;
     crate::info!(
         "preset {} '{}' type={} dir={}",
@@ -72,7 +86,7 @@ fn load_preset_depth(ctx: &LoadCtx, spec: &str, depth: u32) -> Result<Box<dyn Co
             crate::loader::load_file(ctx, &f)
         }
         PresetType::Scene => {
-            let content = load_scene(ctx, &p, d.assets_dir().as_deref())?;
+            let content = load_scene(ctx, &p, d.assets_dir().as_deref(), &overrides)?;
             Ok(Box::new(content))
         }
         PresetType::Preset => {
@@ -80,7 +94,17 @@ fn load_preset_depth(ctx: &LoadCtx, spec: &str, depth: u32) -> Result<Box<dyn Co
             if depth > 2 {
                 return Err("preset dependency chain too deep".into());
             }
-            load_preset_depth(ctx, &format!("workshop:{dep}"), depth + 1)
+            // The outermost preset wins over any preset it is layered on.
+            for (k, v) in preset_overrides(&p) {
+                overrides.entry(k).or_insert(v);
+            }
+            load_preset_depth(ctx, &format!("workshop:{dep}"), depth + 1, overrides)
+        }
+        PresetType::Web => {
+            if !ctx.cfg.web_wallpapers {
+                return Err(format!("{}: {}", p.title, crate::we::project::WEB_OFF));
+            }
+            Ok(Box::new(crate::web::load(&p, &overrides)?))
         }
         _ => match p.support() {
             Support::No(why) => Err(format!("{} '{}': unsupported: {why}", p.id, p.title)),
@@ -89,10 +113,47 @@ fn load_preset_depth(ctx: &LoadCtx, spec: &str, depth: u32) -> Result<Box<dyn Co
     }
 }
 
+/// Layer preset values over the base wallpaper's user properties (`{name: {value}}`).
+pub fn apply_overrides(
+    props: &mut serde_json::Map<String, serde_json::Value>,
+    overrides: &serde_json::Map<String, serde_json::Value>,
+) {
+    for (k, v) in overrides {
+        if v.is_null() {
+            continue;
+        }
+        let slot = props
+            .entry(k.clone())
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(o) = slot.as_object_mut() {
+            o.insert("value".into(), v.clone());
+        } else {
+            *slot = serde_json::json!({ "value": v });
+        }
+    }
+}
+
+#[test]
+fn preset_overrides_replace_property_values() {
+    let mut props =
+        serde_json::json!({"colour1": {"type": "color", "value": "1 1 1"}, "speed": {"value": 1}})
+            .as_object()
+            .unwrap()
+            .clone();
+    let o = serde_json::json!({"colour1": "0.5 0 0", "rate": 7, "skip": null});
+    apply_overrides(&mut props, o.as_object().unwrap());
+    assert_eq!(props["colour1"]["value"], "0.5 0 0");
+    assert_eq!(props["colour1"]["type"], "color");
+    assert_eq!(props["speed"]["value"], 1);
+    assert_eq!(props["rate"]["value"], 7);
+    assert!(!props.contains_key("skip"));
+}
+
 pub fn load_scene(
     ctx: &LoadCtx,
     p: &Preset,
     assets: Option<&Path>,
+    overrides: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<render::SceneContent, String> {
     let file = p.file.clone().unwrap_or_else(|| "scene.json".into());
     // The package is named after the entry file: scene.json -> scene.pkg, gifscene.json -> gifscene.pkg.
@@ -123,6 +184,8 @@ pub fn load_scene(
                 .cloned()
         })
         .unwrap_or_default();
+    let mut props = props;
+    apply_overrides(&mut props, overrides);
     scene::resolve_user_properties(&mut scene_json, &props);
     // 3D scenes (WE's stock .mdl model projects) need a real 3D renderer; drawing only their
     // particles/backdrops gives a frame that looks nothing like the original, so refuse cleanly.
@@ -160,7 +223,26 @@ pub fn load_scene(
     } else {
         30
     };
-    render::SceneContent::load(ctx.gfx, &p.title, desc, vfs, fps)
+    let scripted = uses_scenescript(&scene_json);
+    let mut content = render::SceneContent::load(ctx.gfx, Some(ctx.mgr), &p.title, desc, vfs, fps)?;
+    if scripted > 0 {
+        content.warnings.push(format!(
+            "{scripted} SceneScript value(s) not run (static values used)"
+        ));
+    }
+    Ok(content)
+}
+
+/// Count `{"script": "...", ...}` bindings: SceneScript drives them at runtime in WE.
+pub fn uses_scenescript(v: &serde_json::Value) -> usize {
+    match v {
+        serde_json::Value::Object(o) => {
+            usize::from(o.get("script").is_some_and(|s| s.is_string()))
+                + o.values().map(uses_scenescript).sum::<usize>()
+        }
+        serde_json::Value::Array(a) => a.iter().map(uses_scenescript).sum(),
+        _ => 0,
+    }
 }
 
 pub fn cli_presets(ty: Option<&str>, json_out: bool) -> Result<i32, String> {

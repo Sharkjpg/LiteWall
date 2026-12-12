@@ -1,12 +1,8 @@
 //! Only metadata crosses the library scan. Windows owns the disk cache and
 //! extracts thumbnails in a surrogate, never decoding wallpaper pixels here.
 use litewall::{
+    compat::{self, Cache, Grade, Item, Verdict},
     config::Config,
-    media::{image::is_image_path, video::is_video_path},
-    we::{
-        project::{Index, Support},
-        steam,
-    },
 };
 use std::{
     path::{Path, PathBuf},
@@ -22,55 +18,72 @@ pub struct Entry {
     pub label: String,
     pub spec: String,
     pub preview: Option<PathBuf>,
+    pub item: Item,
+    pub verdict: Verdict,
+}
+
+impl Entry {
+    pub fn grade(&self) -> Grade {
+        self.verdict.grade
+    }
 }
 
 pub fn scan() -> Vec<Entry> {
     let cfg = Config::load();
-    let discovery = steam::discover(&cfg);
-    let mut entries = Vec::new();
-    for p in Index::build(&discovery).presets {
-        if matches!(p.support(), Support::No(_)) {
-            continue;
-        }
-        let preview = p.preview.clone().or_else(|| {
-            p.entry_path()
-                .filter(|p| is_image_path(p) || is_video_path(p))
-        });
-        entries.push(Entry {
-            label: format!("{}   ·   {}", p.title, p.kind.as_str()),
-            spec: p.dir.to_string_lossy().into_owned(),
-            preview,
-        });
-    }
-    let mut files: Vec<_> = discovery
-        .local_dirs
-        .iter()
-        .filter_map(|p| std::fs::read_dir(p).ok())
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
+    let cache = Cache::load();
+    let mut entries: Vec<Entry> = compat::items(&cfg)
+        .into_iter()
+        .map(|item| Entry {
+            label: if item.kind == "file" {
+                item.title.clone()
+            } else {
+                format!("{}   ·   {}", item.title, item.kind)
+            },
+            spec: item.spec.clone(),
+            preview: item.preview.clone(),
+            verdict: cache.verdict(&item),
+            item,
+        })
         .collect();
-    files.extend(cfg.monitors.values().map(|a| PathBuf::from(&a.path)));
-    for path in files {
-        if !(is_image_path(&path) || is_video_path(&path)) || !path.is_file() {
-            continue;
-        }
-        let Ok(path) = std::path::absolute(path) else {
-            continue;
-        };
-        entries.push(Entry {
-            label: path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-            spec: path.to_string_lossy().into_owned(),
-            preview: Some(path),
-        });
-    }
     entries.sort_by_cached_key(|e| (e.label.to_lowercase(), e.spec.to_lowercase()));
     entries.dedup_by(|a, b| a.spec.eq_ignore_ascii_case(&b.spec));
     entries
+}
+
+/// Re-read cached grades (written incrementally by a background `litewall compat`).
+pub fn regrade(entries: &mut [Entry]) -> bool {
+    let cache = Cache::load();
+    let mut changed = false;
+    for e in entries {
+        let v = cache.verdict(&e.item);
+        if v != e.verdict {
+            e.verdict = v;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Grade the next batch of unchecked items in a hidden low-priority process.
+pub fn check_in_background() -> Option<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let exe = std::env::current_exe().ok()?;
+    std::process::Command::new(exe.with_file_name("litewall.exe"))
+        .args(["compat", "--missing", "--background"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()
+}
+
+pub fn cache_stamp() -> Option<std::time::SystemTime> {
+    std::fs::metadata(compat::cache_path())
+        .ok()?
+        .modified()
+        .ok()
 }
 
 unsafe fn thumbnail(cache: &IThumbnailCache, path: &Path) -> Option<isize> {

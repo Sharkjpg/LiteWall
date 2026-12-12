@@ -12,6 +12,85 @@ use windows::Win32::Graphics::Direct3D::D3D_SRV_DIMENSION_TEXTURE2D;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
+/// An MP4 embedded in a scene texture, decoded in hardware into a render texture that
+/// layers sample like any other image.
+struct SceneVideo {
+    player: crate::media::video::VideoPlayer,
+    rtv: ID3D11RenderTargetView,
+    w: u32,
+    h: u32,
+}
+
+impl SceneVideo {
+    fn refresh(&mut self, gfx: &Gfx, now: Instant) -> Result<bool, String> {
+        if !self.player.update(gfx, now)? {
+            return Ok(false);
+        }
+        gfx.begin(&self.rtv, self.w, self.h, [0.0; 4]);
+        self.player.draw(
+            gfx,
+            &DrawTarget {
+                rtv: &self.rtv,
+                w: self.w,
+                h: self.h,
+                fit: crate::config::Fit::Stretch,
+                time: 0.0,
+                screen: [0; 4],
+            },
+        );
+        Ok(true)
+    }
+}
+
+/// Write the embedded MP4 once to a content-addressed cache file Media Foundation can open.
+fn video_cache_file(data: &[u8]) -> Result<std::path::PathBuf, String> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut h);
+    let dir = crate::config::log_path()
+        .with_file_name("cache")
+        .join("videotex");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(format!("{:016x}-{}.mp4", h.finish(), data.len()));
+    let fresh = std::fs::metadata(&path).map_or(true, |m| m.len() != data.len() as u64);
+    if fresh {
+        let tmp = path.with_extension("part");
+        std::fs::write(&tmp, data).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(path)
+}
+
+fn video_texture(
+    gfx: &Gfx,
+    mgr: &crate::media::video::DeviceManager,
+    t: &tex::Tex,
+) -> Result<(GpuTex, SceneVideo), String> {
+    let data = &t
+        .images
+        .first()
+        .and_then(|i| i.first())
+        .ok_or("video texture without data")?
+        .data;
+    let player = crate::media::video::VideoPlayer::open(mgr, &video_cache_file(data)?)?;
+    let (w, h) = (t.image_width.max(1), t.image_height.max(1));
+    let (_, rtv, srv) = gfx.render_texture(w, h, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+    gfx.begin(&rtv, w, h, [0.0; 4]);
+    Ok((
+        GpuTex {
+            srvs: vec![srv],
+            width: w,
+            height: h,
+            uv: [0.0, 0.0, 1.0, 1.0],
+            frames: vec![],
+            total: 0.0,
+            clamp: t.flags & tex::FLAG_CLAMP != 0,
+            alpha_mask: false,
+        },
+        SceneVideo { player, rtv, w, h },
+    ))
+}
+
 pub struct SpriteUv {
     pub image: usize,
     pub uv: [f32; 4],
@@ -388,6 +467,7 @@ pub struct SceneContent {
     particle_gpu: Option<super::particle_gpu::ParticleGpu>,
     last_step: Instant,
     has_anims: bool,
+    videos: Vec<SceneVideo>,
 }
 
 struct ParticleLayer {
@@ -402,6 +482,7 @@ struct ParticleLayer {
 impl SceneContent {
     pub fn load(
         gfx: &Gfx,
+        mgr: Option<&crate::media::video::DeviceManager>,
         title: &str,
         desc: SceneDesc,
         vfs: Vfs,
@@ -410,6 +491,7 @@ impl SceneContent {
         let (_, white) = gfx.texture_rgba(1, 1, &[255, 255, 255, 255], false)?;
         let mut textures: HashMap<String, Option<GpuTex>> = HashMap::new();
         let mut warnings: Vec<String> = desc.skipped.clone();
+        let mut videos = Vec::new();
         let mut drawn = 0;
         for (_, l) in desc.drawable() {
             if l.kind == LayerKind::Particle {
@@ -432,7 +514,13 @@ impl SceneContent {
                 .read(&path)
                 .ok_or_else(|| format!("missing {path}"))
                 .and_then(|b| tex::parse(&b))
-                .and_then(|t| upload_tex(gfx, &t));
+                .and_then(|t| match (t.is_mp4, mgr) {
+                    (true, Some(mgr)) => video_texture(gfx, mgr, &t).map(|(gt, v)| {
+                        videos.push(v);
+                        gt
+                    }),
+                    _ => upload_tex(gfx, &t),
+                });
             match r {
                 Ok(t) => {
                     drawn += 1;
@@ -513,17 +601,29 @@ impl SceneContent {
         };
         if drawn == 0 {
             return Err(format!(
-                "scene '{title}' has no drawable layers ({} skipped)",
-                warnings.len()
+                "scene '{title}' has no drawable layers ({} skipped: {})",
+                warnings.len(),
+                warnings
+                    .iter()
+                    .take(3)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join("; ")
             ));
         }
         let effects = super::effects::EffectStack::build(gfx, &desc, &vfs, &mut warnings);
+        for name in &effects.audio {
+            warnings.push(format!(
+                "audio-reactive shader {name} renders as if silent (no audio input)"
+            ));
+        }
         let has_anims = desc.layers.iter().any(|l| !l.anims.is_empty());
         let animated = textures.values().flatten().any(|t| !t.frames.is_empty())
             || effects.animated()
             || desc.camera_shake
             || !particles.is_empty()
-            || has_anims;
+            || has_anims
+            || !videos.is_empty();
         for w in &warnings {
             crate::warn!("scene '{title}': {w}");
         }
@@ -547,6 +647,7 @@ impl SceneContent {
             particle_gpu,
             last_step: now,
             has_anims,
+            videos,
         })
     }
 
@@ -644,6 +745,9 @@ impl SceneContent {
 }
 
 impl Content for SceneContent {
+    fn issues(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     fn set_scene_fps(&mut self, fps: u32) {
         let rate = if fps == 0 { 30 } else { fps.clamp(1, 240) };
         self.frame_interval = Duration::from_secs_f64(1.0 / rate as f64);
@@ -665,9 +769,22 @@ impl Content for SceneContent {
         )
     }
 
-    fn update(&mut self, _gfx: &Gfx, now: Instant) -> Result<bool, String> {
+    fn update(&mut self, gfx: &Gfx, now: Instant) -> Result<bool, String> {
         if !self.playing {
             return Ok(false);
+        }
+        if now >= self.next {
+            let mut failed = None;
+            for (i, v) in self.videos.iter_mut().enumerate() {
+                if let Err(e) = v.refresh(gfx, now) {
+                    failed = Some((i, e));
+                }
+            }
+            // A broken embedded video keeps its last frame; the rest of the scene goes on.
+            if let Some((i, e)) = failed {
+                crate::warn!("scene '{}': video texture stopped: {e}", self.title);
+                self.videos.remove(i);
+            }
         }
         let mut parallax_changed = false;
         if self.desc.camera_parallax {
@@ -953,11 +1070,17 @@ impl Content for SceneContent {
     fn trim(&mut self) {
         if !self.playing {
             self.effects.trim();
+            for v in &mut self.videos {
+                v.player.trim();
+            }
         }
     }
 
     fn set_playing(&mut self, playing: bool, now: Instant) {
         self.playing = playing;
+        for v in &mut self.videos {
+            v.player.set_playing(playing, now);
+        }
         if playing {
             self.clock.resume(now);
             self.next = now;

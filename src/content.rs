@@ -21,6 +21,10 @@ pub trait Content {
     fn set_scene_fps(&mut self, _fps: u32) {}
     /// Human readable one-liner for `litewall status`.
     fn describe(&self) -> String;
+    /// Everything that loaded but is drawn differently from Wallpaper Engine.
+    fn issues(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Advance to `now`. Returns true when the visible image changed (surfaces need a redraw).
     fn update(&mut self, gfx: &Gfx, now: Instant) -> Result<bool, String>;
     /// When `update` should next be called. `None` = static (never, until something changes).
@@ -33,6 +37,13 @@ pub trait Content {
     /// (decoders) that can be recreated on resume.
     fn trim(&mut self) {}
     /// Only standalone players can migrate after releasing all device resources.
+    fn web_ref(&self) -> bool {
+        false
+    }
+    /// Web content draws itself into the surface windows (no swapchain).
+    fn web(&mut self) -> Option<&mut crate::web::WebContent> {
+        None
+    }
     fn video(&mut self) -> Option<&mut crate::media::video::VideoPlayer> {
         None
     }

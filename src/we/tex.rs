@@ -60,6 +60,7 @@ impl TexFormat {
 }
 
 pub const FLAG_NO_INTERP: i32 = 1;
+pub const FLAG_VIDEO: i32 = 32;
 pub const FLAG_CLAMP: i32 = 2;
 pub const FLAG_SPRITESHEET: i32 = 4;
 
@@ -158,9 +159,12 @@ const MAX_PAYLOAD: usize = 1 << 30;
 pub fn parse(b: &[u8]) -> Result<Tex, String> {
     let mut r = R { b, o: 0 };
     let texv = r.nstring(16)?;
+    if texv == "TEXV0004" {
+        return parse_v4(r);
+    }
     if texv != "TEXV0005" {
         return Err(format!(
-            "tex: unsupported container {texv:?} (only TEXV0005)"
+            "tex: unsupported container {texv:?} (TEXV0004/TEXV0005 only)"
         ));
     }
     let texi = r.nstring(16)?;
@@ -232,6 +236,16 @@ pub fn parse(b: &[u8]) -> Result<Tex, String> {
         images.push(mips);
     }
 
+    // Video textures (flag 32) embed an MP4 file. Older containers carry no is_mp4 field.
+    if flags & FLAG_VIDEO != 0
+        || images
+            .first()
+            .and_then(|i| i.first())
+            .is_some_and(|m| m.data.get(4..8) == Some(b"ftyp"))
+    {
+        is_mp4 = true;
+    }
+
     let mut frames = Vec::new();
     let mut sprite_size = None;
     if flags & FLAG_SPRITESHEET != 0 && r.o < b.len() {
@@ -285,6 +299,64 @@ pub fn parse(b: &[u8]) -> Result<Tex, String> {
         frames,
         sprite_size,
     })
+}
+
+/// Early-editor `TEXV0004`: no TEXI/TEXB sections, one image of uncompressed v1 mips.
+/// i32 format, flags, texture w/h, image w/h, mip_count, then mip_count x {w, h, size, bytes}.
+fn parse_v4(mut r: R) -> Result<Tex, String> {
+    let format = TexFormat::from_i32(r.i32()?);
+    let flags = r.i32()?;
+    let tex_width = r.dim("texture width")?;
+    let tex_height = r.dim("texture height")?;
+    let image_width = r.dim("image width")?;
+    let image_height = r.dim("image height")?;
+    let mip_count = r.i32()?;
+    if !(1..=32).contains(&mip_count) {
+        return Err(format!("tex: bad mip count {mip_count}"));
+    }
+    let mut mips = Vec::with_capacity(mip_count as usize);
+    for _ in 0..mip_count {
+        let width = r.dim("mip width")?;
+        let height = r.dim("mip height")?;
+        let size = r.i32()?;
+        if size < 0 || size as usize > MAX_PAYLOAD {
+            return Err(format!("tex: bad mip size {size}"));
+        }
+        mips.push(Mip {
+            width,
+            height,
+            data: r.bytes(size as usize)?.to_vec(),
+        });
+    }
+    Ok(Tex {
+        format,
+        flags: flags & !FLAG_SPRITESHEET,
+        tex_width,
+        tex_height,
+        image_width,
+        image_height,
+        container_version: 1,
+        image_format: -1,
+        is_mp4: false,
+        images: vec![mips],
+        frames: vec![],
+        sprite_size: None,
+    })
+}
+
+#[test]
+fn parses_texv0004() {
+    let mut b = b"TEXV0004\0".to_vec();
+    for v in [0i32, 2, 2, 2, 2, 2, 1, 2, 2, 16] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    b.extend_from_slice(&[7; 16]);
+    let t = parse(&b).unwrap();
+    assert_eq!(
+        (t.format, t.tex_width, t.image_height),
+        (TexFormat::Rgba8888, 2, 2)
+    );
+    assert_eq!(t.decode_rgba().unwrap(), (2, 2, vec![7; 16]));
 }
 
 impl Tex {
@@ -700,7 +772,7 @@ mod tests {
     #[test]
     fn rejects_bad_input() {
         assert!(parse(b"").is_err());
-        assert!(parse(b"TEXV0004\0")
+        assert!(parse(b"TEXV0003\0")
             .unwrap_err()
             .contains("unsupported container"));
         let t = base(TexFormat::Rgba8888, 2, vec![0; 64], 4, 4);

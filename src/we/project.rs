@@ -58,6 +58,10 @@ pub enum Support {
 }
 
 /// Lenient JSON: strips a UTF-8 BOM and trailing commas (seen in hand-edited presets).
+/// Why a web wallpaper is refused while the opt-in engine is off.
+pub const WEB_OFF: &str =
+    "web wallpapers are off; turn on \"Web wallpapers\" in the browser or run `litewall web on`";
+
 pub fn parse_json_lenient(bytes: &[u8]) -> Result<Value, String> {
     let b = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     match serde_json::from_slice(b) {
@@ -196,9 +200,7 @@ impl Preset {
                 "uses workshop item {}",
                 self.dependency.as_deref().unwrap_or("?")
             )),
-            PresetType::Web => Support::No(
-                "web wallpapers need a browser engine (opt-in WebView2 not implemented)".into(),
-            ),
+            PresetType::Web => Support::Partial("runs in the opt-in web engine (WebView2)".into()),
             PresetType::Application => {
                 Support::No("application wallpapers are never launched (security)".into())
             }
