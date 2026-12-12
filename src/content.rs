@@ -17,6 +17,8 @@ pub struct DrawTarget<'a> {
 }
 
 pub trait Content {
+    /// Scene cadence only; video and image animations use media timestamps.
+    fn set_scene_fps(&mut self, _fps: u32) {}
     /// Human readable one-liner for `litewall status`.
     fn describe(&self) -> String;
     /// Advance to `now`. Returns true when the visible image changed (surfaces need a redraw).

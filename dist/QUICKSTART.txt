@@ -4,13 +4,19 @@ LiteWall - lightweight live wallpapers for Windows 11
 Files
   litewalld.exe   the wallpaper daemon (runs in the background, tray icon, no console window)
   litewall.exe    the command-line controller
-Keep both in the same folder. Nothing to install; no admin rights needed.
+  litewall-ui.exe native wallpaper browser and controls (runs only when opened)
+Keep all three in the same folder. Nothing to install; no admin rights needed.
 
 Before you start
   Quit Wallpaper Engine (tray icon -> Quit). Both programs draw behind the desktop icons, so
   only one should run at a time. LiteWall reads your Wallpaper Engine Steam Workshop items and
   the Wallpaper Engine "assets" folder directly; Wallpaper Engine must stay installed but must
   not be running.
+
+Desktop controller
+  Double-click litewall-ui.exe. Choose a wallpaper, display and fit, then press Apply.
+  To add local media, put it in %APPDATA%\LiteWall\presets and reopen the browser.
+  Esc or Close ends the UI only. Idle timeout defaults to 60 seconds (Off disables it).
 
 Quick start (open a terminal in this folder)
   litewall presets                          list every Wallpaper Engine preset it found

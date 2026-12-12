@@ -470,6 +470,12 @@ impl SceneContent {
 }
 
 impl Content for SceneContent {
+    fn set_scene_fps(&mut self, fps: u32) {
+        let rate = if fps == 0 { 30 } else { fps.clamp(1, 240) };
+        self.frame_interval = Duration::from_secs_f64(1.0 / rate as f64);
+        self.next = Instant::now();
+    }
+
     fn describe(&self) -> String {
         format!(
             "scene '{}' [{}x{}, {} layers drawn, {} effects active, {} particle systems / {} particles, {} warnings{}]",

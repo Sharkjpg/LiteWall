@@ -3,6 +3,42 @@
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
 
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+fn daemon_exe() -> std::path::PathBuf {
+    let me = std::env::current_exe().unwrap();
+    me.with_file_name("litewalld.exe")
+}
+
+fn ping() -> bool {
+    crate::ipc::request(&json!({"cmd": "ping"})).is_ok()
+}
+
+pub fn start_daemon() -> Result<(), String> {
+    if ping() {
+        return Ok(());
+    }
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    std::process::Command::new(daemon_exe())
+        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot start {}: {e}", daemon_exe().display()))?;
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+        if ping() {
+            return Ok(());
+        }
+    }
+    Err(format!("daemon did not come up; see {}", crate::config::log_path().display()))
+}
+
 pub fn pipe_name() -> String {
     std::env::var("LITEWALL_PIPE").unwrap_or_else(|_| r"\\.\pipe\litewall".to_string())
 }

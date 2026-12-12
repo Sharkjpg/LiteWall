@@ -428,6 +428,7 @@ impl Daemon {
             "pid": std::process::id(),
             "gpu": self.gfx.adapter_name,
             "paused": self.user_paused,
+            "fps_cap": self.cfg.fps_cap,
             "session_locked": self.locked,
             "uptime_s": self.started.elapsed().as_secs(),
             "working_set_mb": ws as f64 / 1048576.0,
@@ -447,6 +448,21 @@ impl Daemon {
         match cmd {
             "ping" => ok("pong"),
             "status" | "list" => self.status(),
+            "scene_fps" => {
+                let Some(rate @ 0..=240) = req["fps_cap"].as_u64() else {
+                    return fail("expected scene fps_cap from 0 to 240");
+                };
+                let mut cfg = self.cfg.clone();
+                cfg.fps_cap = rate as u32;
+                if let Err(e) = cfg.save() {
+                    return fail(format!("saving scene FPS: {e}"));
+                }
+                self.cfg = cfg;
+                for slot in self.slots.values_mut() {
+                    slot.content.set_scene_fps(self.cfg.fps_cap);
+                }
+                ok("Scene FPS updated")
+            }
             "pause" | "resume" | "toggle" => {
                 self.user_paused = match cmd {
                     "pause" => true,

@@ -31,8 +31,30 @@ Engine, and run e.g. `litewall set all workshop:<id>` (see `QUICKSTART.txt` insi
 cargo build --release
 ```
 
-Produces `target\release\litewall.exe` (CLI) and `target\release\litewalld.exe` (daemon,
-no console window). Keep them in the same folder.
+Keep all three binaries in `target/release` together: `litewall-ui.exe` (native controller),
+`litewall.exe` (CLI), and `litewalld.exe` (renderer).
+
+## Desktop controller
+
+Double-click `litewall-ui.exe`. Browse with the arrows or type a title prefix. Tab to the
+display and fit selectors. Press Enter in the list, double-click, or click Apply. The first
+Apply starts the daemon if necessary. Clear restores the Windows wallpaper on the selected
+display(s). Pause/Resume and Scene FPS affect all displays immediately; the default scene
+rate is 30. Video and image animations retain their own timing. There is no audio output.
+
+Put loose media or project folders in `%APPDATA%\LiteWall\presets` or a `presets_dirs`
+folder in `config.json`. Reopen to rescan. Installed Workshop and Wallpaper Engine projects
+are discovered automatically. Only the selection requests a thumbnail from the Windows
+Shell disk cache; if no preview or handler exists the preview stays blank.
+
+Esc, Close, and Auto-close on successful Apply exit the controller, not the renderer.
+Idle defaults to 60 seconds; change it for this session or set `LITEWALL_UI_IDLE` in seconds
+(0 disables). No controller process, tray icon, or polling task remains. The renderer's
+existing tray and named pipe are independent.
+
+`python tests/ui_live.py` exercises the release binaries with a temporary config, log and pipe
+on an interactive Windows desktop (requires Pillow; temporarily displays test wallpapers).
+Set `LITEWALL_TEST_VIDEO=1` for the FFmpeg H.264 and Windows GPU counter checks.
 
 ## Use
 
