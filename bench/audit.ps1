@@ -57,6 +57,10 @@ function Stop-OwnedDaemon {
     }
 }
 function Assert-State($name, $status) {
+    if ($status.session_locked -ne $false) { throw 'Session locked or status missing' }
+    $primary = @($status.monitors | Where-Object primary)
+    if ($primary.Count -ne 1 -or $primary[0].error) { throw 'Expected one healthy primary display' }
+    if ($name -ne 'paused' -and (!$primary[0].playing -or $primary[0].covered)) { throw 'Inactive primary workload' }
     if ($status.paused -ne ($name -eq 'paused')) { throw "Unexpected pause state for $name" }
     if ($name -eq 'paused' -and ($status.monitors | Where-Object { $_.playing })) { throw 'Playback still active after pause' }
     if ($name -ne 'multi') { return }
@@ -99,6 +103,8 @@ function Sample($name){
         $first=$a.monitors[$i]; $last=$b.monitors[$i]
         if($first.device -cne $last.device -or $first.covered -cne $last.covered){throw 'Monitor or coverage changed during sample'}
         $frames=$last.presents-$first.presents
+        if ($first.primary -and $name -ne 'paused' -and $frames -le 0) { throw 'Primary made no progress' }
+        if ($first.covered -and $frames -ne 0) { throw 'Covered display presented frames' }
         if($name -eq 'paused' -and $frames -ne 0){throw 'Presents changed while paused'}
         [math]::Round($frames/$fpsSeconds,3)
     }
@@ -115,15 +121,13 @@ try {
         $p=Start-Process "$root/target/release/litewalld.exe" -ArgumentList $opts -PassThru
         try {
             Wait-Ready
-            if($case -eq 'video'){ & $cli set primary $video }
-            elseif($case -eq 'scene'){ & $cli set primary workshop:2683675669 }
+            . (Join-Path $root 'scripts/owned-set.ps1')
+            if($case -eq 'video'){ Set-OwnedWallpaper primary $video }
+            elseif($case -eq 'scene'){ Set-OwnedWallpaper primary 'workshop:2683675669' }
             else {
-                & $cli set all $video
-                if($LASTEXITCODE){throw 'video failed'}
-                & $cli set 1 workshop:2683675669
-                if($LASTEXITCODE){throw 'scene failed'}
+                Set-OwnedWallpaper all $video
+                Set-OwnedWallpaper 1 'workshop:2683675669'
             }
-            if($LASTEXITCODE){throw 'assignment failed'}
             Sample $case
             if($case -eq 'video'){ & $cli pause; if($LASTEXITCODE){throw 'pause failed'}; Sample 'paused' }
         } finally {

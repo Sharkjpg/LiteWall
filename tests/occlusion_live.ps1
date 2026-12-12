@@ -79,8 +79,8 @@ try {
     $env:LITEWALL_PIPE = "\\.\pipe\litewall-occl-$runId"
     $p = Start-Process -FilePath $daemon -ArgumentList "--no-tray" -PassThru
     Wait-Ready
-    & $cli set primary $Video | Out-Null
-    if ($LASTEXITCODE) { throw 'video assignment failed' }
+    . (Join-Path $root 'scripts/owned-set.ps1')
+    Set-OwnedWallpaper primary (Resolve-Path -LiteralPath $Video).Path
 
     Start-Sleep -Seconds 2
     $a = Primary
