@@ -1,5 +1,11 @@
 # LiteWall — HANDOFF
 
+## Parking prototype
+`python tests/video_live.py trim debug`: 15.39 MiB paused but 343 ms resume. `bridge debug` failed at 254 ms, 45 first-second presents. Next: bounded upcoming decoded samples for accurate restart.
+
+## Device lifetime investigation (af63cba)
+Release video_live trim failed 114.89 MiB, resume 219–226 ms. `cargo run --offline --locked --example residency` without presentation: device 15.39, open 15.64, decoded 142.39, trimmed 84.89, manager gone 84.89, device gone 0 MiB. Device lifetime matters independently of the swapchain; this does not identify individual driver allocations.
+
 ## VRAM branch — Phase 4: release verification and review corrections
 Base 238c385 vs reviewed build (6fa1d26 plus this commit). No merge or push. Unchanged `powershell.exe -NoProfile -File bench/audit.ps1 LABEL 12`, three independent runs each, averaged per run. Raw in target/audit/{base1-27344,base2-36884,base3-9760,final1-21340,final2-30016,final3-24628}. Primary frame interval is 1000/presents per second, not scanout percentiles. Multi: side panels covered Maximized/Union, only primary presenting. Not a three-active-output load. CPU noisy; no significance claims.
 

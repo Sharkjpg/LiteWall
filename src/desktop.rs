@@ -96,14 +96,76 @@ pub fn find_parent() -> Result<DesktopParent, String> {
     }
 }
 
+// A flip-model HWND cannot reliably mix DXGI and GDI. Paint a separate sibling
+// until the first successful Present on the new device. All access is on the UI thread.
+thread_local! {
+    static STILLS: std::cell::RefCell<std::collections::HashMap<isize, (i32,i32,Vec<u8>)>> = Default::default();
+}
+pub struct Still(HWND);
+impl Still {
+    pub fn new(parent: &DesktopParent, rect: Rect, mut rgba: Vec<u8>) -> Result<Self, String> {
+        let (w, h) = (rect.width(), rect.height());
+        if w <= 0 || h <= 0 || rgba.len() != w as usize * h as usize * 4 {
+            return Err("invalid still extent".into());
+        }
+        for p in rgba.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        let hwnd = create_surface(parent, rect)?;
+        STILLS.with(|s| s.borrow_mut().insert(hwnd.0 as isize, (w, h, rgba)));
+        let still = Self(hwnd);
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            if !UpdateWindow(hwnd).as_bool() {
+                return Err("paint paused wallpaper".into());
+            }
+        }
+        Ok(still)
+    }
+}
+impl Drop for Still {
+    fn drop(&mut self) {
+        STILLS.with(|s| s.borrow_mut().remove(&(self.0 .0 as isize)));
+        destroy_surface(self.0);
+    }
+}
 unsafe extern "system" fn surface_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
-            BeginPaint(h, &mut ps);
+            let dc = BeginPaint(h, &mut ps);
+            let painted = STILLS.with(|stills| {
+                let stills = stills.borrow();
+                let Some((width, height, bytes)) = stills.get(&(h.0 as isize)) else {
+                    return false;
+                };
+                let mut info = BITMAPINFO::default();
+                info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                info.bmiHeader.biWidth = *width;
+                info.bmiHeader.biHeight = -*height;
+                info.bmiHeader.biPlanes = 1;
+                info.bmiHeader.biBitCount = 32;
+                SetDIBitsToDevice(
+                    dc,
+                    0,
+                    0,
+                    *width as u32,
+                    *height as u32,
+                    0,
+                    0,
+                    0,
+                    *height as u32,
+                    bytes.as_ptr().cast(),
+                    &info,
+                    DIB_RGB_COLORS,
+                );
+                true
+            });
             let _ = EndPaint(h, &ps);
-            crate::daemon::request_redraw_all();
+            if !painted {
+                crate::daemon::request_redraw_all();
+            }
             LRESULT(0)
         }
         WM_NCHITTEST => LRESULT(-1), // HTTRANSPARENT: never steal desktop input

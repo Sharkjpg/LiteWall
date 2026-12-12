@@ -178,6 +178,10 @@ impl VideoPlayer {
         Ok(v)
     }
 
+    pub(crate) fn rebind(&mut self, mgr: &DeviceManager) {
+        debug_assert!(self.reader.is_none() && self.tex.is_none());
+        self.mgr = mgr.mgr.clone();
+    }
     fn open_reader(&mut self, start: i64) -> Result<(), String> {
         unsafe {
             let mut attrs = None;
@@ -694,6 +698,9 @@ impl Content for VideoPlayer {
         }
     }
 
+    fn video(&mut self) -> Option<&mut VideoPlayer> {
+        Some(self)
+    }
     fn ready(&self) -> bool {
         self.tex.is_some()
     }

@@ -48,6 +48,7 @@ struct Surface {
     hwnd: HWND,
     output: Option<(IDXGISwapChain1, ID3D11RenderTargetView)>,
     resumed: Option<Instant>,
+    still: Option<desktop::Still>,
     w: u32,
     h: u32,
     key: Option<String>,
@@ -147,7 +148,7 @@ fn fail(msg: impl Into<String>) -> Value {
 }
 
 impl Daemon {
-    pub fn new(opts: &Options) -> Result<Daemon, String> {
+    fn graphics() -> Result<(Gfx, DeviceManager), String> {
         let gfx = Gfx::new()?;
         crate::info!("GPU: {}", gfx.adapter_name);
         unsafe {
@@ -160,6 +161,10 @@ impl Daemon {
             }
         }
         let mgr = DeviceManager::new(&gfx)?;
+        Ok((gfx, mgr))
+    }
+    pub fn new(opts: &Options) -> Result<Daemon, String> {
+        let (gfx, mgr) = Self::graphics()?;
         let cfg = Config::load();
         desktop::register_class()?;
         let tray = Tray::create(opts.tray)?;
@@ -296,6 +301,7 @@ impl Daemon {
                 hwnd,
                 output: None,
                 resumed: None,
+                still: None,
                 w,
                 h,
                 key: None,
@@ -356,6 +362,7 @@ impl Daemon {
             let s = &mut self.surfaces[i];
             s.dirty = true;
             s.error = None;
+            s.still = None;
             s.cap = self
                 .cfg
                 .monitor_fps
@@ -513,6 +520,7 @@ impl Daemon {
         }
         let s = &mut self.surfaces[i];
         if hr.is_ok() {
+            s.still = None;
             if let Some(start) = s.resumed.take() {
                 crate::info!(
                     "{} resume to Present {:.2} ms",
@@ -531,7 +539,42 @@ impl Daemon {
         s.dirty = false;
     }
 
-    fn snapshot(&mut self, i: usize, out: &str) -> Result<String, String> {
+    // Prepare every replacement before releasing anything. Mixed scenes and
+    // active clones still own device resources and must keep the current device.
+    fn park_video(&mut self) -> Result<(), String> {
+        self.parent.as_ref().ok_or("no wallpaper parent")?;
+        let mut stills = Vec::new();
+        for i in 0..self.surfaces.len() {
+            if self.surfaces[i].output.is_none() {
+                continue;
+            }
+            let (_, _, pixels) = self.capture(i)?;
+            stills.push((
+                i,
+                desktop::Still::new(
+                    self.parent.as_ref().unwrap(),
+                    self.surfaces[i].mon.rect,
+                    pixels,
+                )?,
+            ));
+        }
+        let (gfx, mgr) = Self::graphics()?;
+        for (i, still) in stills {
+            self.surfaces[i].still = Some(still);
+            self.surfaces[i].output = None;
+        }
+        for s in self.slots.values_mut() {
+            s.content.trim();
+            s.content.video().unwrap().rebind(&mgr);
+            s.trimmed = true;
+        }
+        self.gfx.trim();
+        self.mgr = mgr;
+        self.gfx = gfx;
+        crate::info!("parked video; retired decoder device");
+        Ok(())
+    }
+    fn capture(&mut self, i: usize) -> Result<(u32, u32, Vec<u8>), String> {
         let now = Instant::now();
         let s = &self.surfaces[i];
         let (tex, rtv, _srv) = self
@@ -555,7 +598,10 @@ impl Daemon {
             };
             slot.content.draw(&self.gfx, &t);
         }
-        let (w, h, px) = self.gfx.readback_rgba(&tex)?;
+        self.gfx.readback_rgba(&tex)
+    }
+    fn snapshot(&mut self, i: usize, out: &str) -> Result<String, String> {
+        let (w, h, px) = self.capture(i)?;
         image::save_buffer(out, &px, w, h, image::ExtendedColorType::Rgba8)
             .map_err(|e| format!("save {out}: {e}"))?;
         Ok(format!("wrote {out} ({w}x{h})"))
@@ -856,6 +902,27 @@ impl Daemon {
         }
 
         // Release decoders of content that has been paused for a while.
+        if self.slots.values().any(|s| !s.trimmed)
+            && self.slots.values_mut().all(|s| {
+                !s.playing
+                    && s.paused_since.is_some_and(|t| now >= t + TRIM_AFTER)
+                    && s.content.video().is_some()
+            })
+            && self
+                .surfaces
+                .iter()
+                .filter(|s| s.output.is_some())
+                .all(|s| {
+                    s.key
+                        .as_ref()
+                        .and_then(|k| self.slots.get(k))
+                        .is_some_and(|slot| slot.content.ready())
+                })
+        {
+            if let Err(e) = self.park_video() {
+                crate::warn!("retaining device: {e}");
+            }
+        }
         let mut trimmed = false;
         let mut next_trim: Option<Instant> = None;
         for slot in self.slots.values_mut() {
