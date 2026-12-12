@@ -528,6 +528,26 @@ pub fn parse_scene(scene: &Value, vfs: &Vfs) -> SceneDesc {
             material: model.get("material").and_then(|m| m.as_str()).map(String::from),
         });
     }
+    // Visibility is authored separately from drawability: locators never draw, but
+    // a visible locator must not suppress its children. Resolve once, including
+    // forward references and parents whose own renderer is unsupported.
+    let parents: std::collections::HashMap<_, _> = scene
+        .get("objects").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|ob| Some((ob.get("id")?.as_i64()?, (
+            bool_of(get(ob, "visible"), true), ob.get("parent").and_then(Value::as_i64),
+        )))).collect();
+    for layer in &mut layers {
+        let mut parent = layer.parent;
+        // A longer chain must contain a cycle.
+        for _ in 0..parents.len() {
+            let Some(&(visible, next)) = parent.and_then(|id| parents.get(&id)) else { break };
+            if !visible {
+                layer.visible = false;
+                break;
+            }
+            parent = next;
+        }
+    }
     SceneDesc {
         width,
         height,
@@ -644,6 +664,17 @@ mod tests {
             std::fs::write(path, c).unwrap();
         }
         Vfs::new(Some(&root), None, None)
+    }
+
+    #[test]
+    fn nested_visibility() {
+        let s = parse_scene(&json!({"objects":[
+            {"id":1,"parent":2,"particle":"snow"},
+            {"id":2,"parent":3}, {"id":3,"visible":false},
+            {"id":4,"parent":5,"particle":"rain"}, {"id":5},
+            {"id":6,"parent":7,"particle":"light"}, {"id":7,"parent":6}
+        ]}), &Vfs::new(None, None, None));
+        assert_eq!(s.drawable().map(|(_, l)| l.id).collect::<Vec<_>>(), [4, 6]);
     }
 
     #[test]
