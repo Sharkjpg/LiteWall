@@ -16,6 +16,10 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 pub struct SmokeOpts {
     pub count: usize,
     pub all: bool,
+    /// Explicit preset ids (overrides count/all).
+    pub ids: Vec<String>,
+    /// Seconds of content to simulate before the snapshot.
+    pub settle: f32,
     pub out: std::path::PathBuf,
     pub types: Vec<PresetType>,
 }
@@ -34,7 +38,9 @@ pub fn run(opts: &SmokeOpts) -> Result<serde_json::Value, String> {
     let d = crate::we::steam::discover(&cfg);
     let idx = Index::build(&d);
     let mut chosen = Vec::new();
-    if opts.all {
+    if !opts.ids.is_empty() {
+        chosen = opts.ids.iter().filter_map(|id| idx.presets.iter().find(|p| &p.id == id).cloned()).collect();
+    } else if opts.all {
         chosen = idx.presets.iter().filter(|p| opts.types.contains(&p.kind)).cloned().collect();
     } else {
         // Half videos, half scenes (or whatever is available).
@@ -58,10 +64,11 @@ pub fn run(opts: &SmokeOpts) -> Result<serde_json::Value, String> {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(String, Option<String>), String> {
             let mut c = crate::loader::load(&ctx, &spec)?;
             let load_ms = t0.elapsed().as_millis();
-            // Advance ~0.5 s of content.
+            // Advance `settle` seconds of content (default 0.5 s) so particles/animations are live.
             let start = Instant::now();
+            let settle = Duration::from_secs_f32(opts.settle.max(0.0));
             let mut n = 0;
-            while start.elapsed() < Duration::from_millis(500) && n < 120 {
+            while start.elapsed() < settle && n < (opts.settle * 240.0) as usize + 120 {
                 if let Some(dl) = c.next_deadline() {
                     let now = Instant::now();
                     if dl > now {

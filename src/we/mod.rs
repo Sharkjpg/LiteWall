@@ -90,7 +90,25 @@ pub fn load_scene(ctx: &LoadCtx, p: &Preset, assets: Option<&Path>) -> Result<re
         .and_then(|v| v.get("general").and_then(|g| g.get("properties")).and_then(|x| x.as_object()).cloned())
         .unwrap_or_default();
     scene::resolve_user_properties(&mut scene_json, &props);
-    let desc = scene::parse_scene(&scene_json, &vfs);
+    // 3D scenes (WE's stock .mdl model projects) need a real 3D renderer; drawing only their
+    // particles/backdrops gives a frame that looks nothing like the original, so refuse cleanly.
+    let is_3d = scene_json.get("objects").and_then(|o| o.as_array()).is_some_and(|objs| {
+        objs.iter().any(|o| ["model", "image"].iter().any(|k| o.get(*k).and_then(|v| v.as_str()).is_some_and(|s| s.ends_with(".mdl"))))
+    });
+    if is_3d {
+        return Err("3D scene (.mdl models) is not supported".into());
+    }
+    let mut desc = scene::parse_scene(&scene_json, &vfs);
+    desc.user_props = props;
+    // Debug aid: LITEWALL_HIDE_LAYERS=12,34 hides scene objects by id.
+    if let Ok(hide) = std::env::var("LITEWALL_HIDE_LAYERS") {
+        let ids: Vec<i64> = hide.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        for l in &mut desc.layers {
+            if ids.contains(&l.id) {
+                l.visible = false;
+            }
+        }
+    }
     let fps = if ctx.cfg.fps_cap > 0 { ctx.cfg.fps_cap } else { 30 };
     render::SceneContent::load(ctx.gfx, &p.title, desc, vfs, fps)
 }

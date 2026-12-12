@@ -17,7 +17,7 @@ USAGE:
   litewall snapshot <monitor> <out.png>
   litewall presets [--type video|scene|web|application] [--json]   Wallpaper Engine presets
   litewall shaders                 compile every stock WE effect, report coverage
-  litewall smoke [--count N | --all] [--type video|scene] [--out DIR]   headless preset smoke test
+  litewall smoke [--count N | --all | --ids a,b] [--type video|scene] [--settle SECS] [--out DIR]   headless preset smoke test
 
 <monitor> = 1..N (left to right), primary, all, or DISPLAYn";
 
@@ -132,7 +132,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         let mut skip = false;
         for a in args.iter().skip(1) {
             if skip { skip = false; continue; }
-            if a == "--fit" || a == "--type" || a == "--count" || a == "--out" { skip = true; continue; }
+            if a == "--fit" || a == "--type" || a == "--count" || a == "--out" || a == "--ids" || a == "--settle" { skip = true; continue; }
             if a.starts_with("--") { continue; }
             v.push(a);
         }
@@ -196,6 +196,8 @@ fn run(args: &[String]) -> Result<i32, String> {
             };
             let opts = litewall::smoke::SmokeOpts {
                 count: flag("--count").and_then(|c| c.parse().ok()).unwrap_or(10),
+                settle: flag("--settle").and_then(|c| c.parse().ok()).unwrap_or(0.5),
+                ids: flag("--ids").map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default(),
                 all: has("--all"),
                 out: flag("--out").map(Into::into).unwrap_or_else(litewall::smoke::out_dir_default),
                 types,

@@ -1,11 +1,63 @@
 # LiteWall — HANDOFF
 
-_Last updated: Stage 4 step 11 (particles) complete._
+_Last updated: fidelity pass + v0.2.0 release._
 
 ## Current stage
-**Stages 1–3 DONE and pushed. Stage 4 step 11 (particles) DONE and committed locally — push pending**
-(the unattended session could not push; run `git push`). Next: step 12 WASAPI loopback audio FFT,
+**Stages 1–3 + Stage 4 step 11 (particles) DONE, plus a full fidelity pass. Pushed; release
+v0.2.0 (`LiteWall-v0.2.0-win64.zip`) on GitHub.** Next: step 12 WASAPI loopback audio FFT,
 then SceneScript (QuickJS), then opt-in WebView2.
+
+## Fidelity pass (every scene vs its Wallpaper Engine preview)
+Method: `litewall smoke --all --settle 2` renders every preset headlessly;
+`scripts/fidelity.py` scores each render against the preset's `preview.*` (64x36 luma
+correlation + mean abs error) to rank suspects; `scripts/sheet.py` builds render|preview contact
+sheets that were inspected by eye. Previews are single author-made frames (often re-framed or
+taken mid-animation), so the score is a triage tool, not a pass mark.
+
+Bugs found and fixed (each verified on the affected presets):
+1. **Shader varying linkage** (`shader.rs`): a varying declared in only one stage shifted the
+   pixel shader's input registers (D3D11 links by register). Both stages now emit every shared
+   varying in slot order. Fixed black screens (cutout_vignette: "Glitched", "Cyberpunk") and
+   streaks ("Dieselpunk City", fluid scenes). Regression test `vs_only_varyings_keep_ps_layout_aligned`.
+2. **Multi-page sprite sheets** (`render.rs`): frame UVs used the last atlas page's size. Fixed
+   "Intel Inside" (2x2 tiling), "Botanical" (vertical streaks), "lofi" (GIF frames).
+3. **Timeline keyframe animations** (`scene.rs` `PropAnim`): origin/scale/angles/alpha curves
+   (loop/mirror/single, relative/absolute, bezier handles) now animate. Fixed "Cyberpunk" flashing
+   overlays drawn permanently. Test `timeline_animation_evaluates`.
+4. **Custom layer shaders** (`effects.rs` `material_effect`): non-stock layer materials (e.g.
+   `flowimage`, workshop tint shaders) now run their own shader as the first pass. Fixed "Deep Space".
+5. **Layer colour applied before effects** (WE order). Fixed "Colour Swirls" (solid black layer +
+   generator effect rendered black).
+6. **REFRACT particles** sample the frame behind them (one shared copy per run of particle
+   layers). Fixed "COSMO 9031" rain-on-visor rendered as a white noise square.
+7. **Perspective particles** (`flags & 4`) scale with depth through the scene camera (fov).
+8. **Audio-driven emitters** emit nothing without audio (as WE does when silent). Fixed "2Pac"
+   white blob.
+9. **`usershadervalues`** (user property → shader constant) applied to effect/material passes and
+   USERCOLORBLEND particle shaders.
+10. **3D `.mdl` scenes** (9 stock defaults) now refused cleanly instead of drawing a misleading
+    fragment (e.g. only the particles).
+
+Result (`bench/results/smoke-all-fidelity.json`): 192 video+scene presets → **180 ok, 12 clean
+refusals (9 x 3D, 3 x nothing 2D), 0 panics**; 10-preset mix 10/10. Visually confirmed matching
+their previews after the fixes: Glitched, Cyberpunk, Dieselpunk, COSMO 9031, Intel Inside,
+Botanical, lofi, Deep Space, Colour Swirls, Metro 2033, Reze Dead, Bloody Forest, Ferris Wheel,
+Tarkov, Ghost of Tsushima, humidifier, Hyper Beast, Red Sky Snow, plus the earlier set.
+
+Still visibly different (known):
+- "Shimmering Particles": HDR + bloom scene; additive bokeh still much brighter than WE.
+- "Eagle Flag": custom `flag` shader ships only as compiled blobs (no source) → raw texture.
+- "Helldivers 2", "Customisable Topographic": depend on SceneScript / text layers.
+- "Oblivion": slight light fringe on the alpha cut-outs of the main layer.
+
+Resources after the pass (30 s, `bench/results/bench-fidelity-*.json`, all PASS):
+
+| Content | fps | CPU (machine) | WS avg | Private peak | 3D GPU | vs before |
+|---|---|---|---|---|---|---|
+| 1440p60 H.264 video | 60.19 | 0.163 % | 17.3 MB | 189 MB | 1.31 % | CPU 0.42→0.16 %, WS 56→17 MB |
+| Oblivion (12 effects) | 30.02 | 0.083 % | 8.2 MB | 621 MB | 6.77 % | ≈ same |
+| COSMO 9031 (12.7k particles + refraction) | 30.03 | 0.182 % | 10.7 MB | 462 MB | 3.82 % | CPU 0.235→0.182 %, private same |
+| Into The Woods (121 systems, 118 refracting) | 30.06 | 0.056 % | 9.7 MB | 207 MB | 1.14 % | CPU 0.138→0.056 %; +16 MB private / +0.3 % GPU for the refraction frame copy |
 
 ## Stage 4 / particles results
 - `src/we/particles.rs`: parser + CPU simulation covering every block used in the local library
@@ -108,8 +160,10 @@ Wallpaper Engine was installed and running during tests.
 | Tray + CLI | manual |
 
 ## Known bugs / limitations
-- Particles: z/perspective ignored, no HDR bloom, ropes drawn as stretched sprites, event-child bursts
-  approximated, custom particle shaders replaced by the generic one.
+- Particles: no HDR bloom, ropes drawn as stretched sprites, event-child bursts approximated,
+  REFRACT ignores the normal-map offset, custom particle shaders other than USERCOLORBLEND use the
+  generic one.
+- Keyframe bezier handles are applied in value space only (timing assumed linear between keys).
 - Not implemented: text layers, 3D models, puppet
   warps, MP4 textures, audio reactivity (AUDIOPROCESSING combos forced to 0), SceneScript, web presets.
 - Effects that sample `_rt_FullFrameBuffer` see the target *including letterbox/crop*, which differs
@@ -123,6 +177,11 @@ Wallpaper Engine was installed and running during tests.
 - `src/we/` steam discovery, project index, pkg, tex, vfs, scene parse, render, shader translator, effects
 - `src/smoke.rs` headless preset smoke test; `src/bin/` CLI + daemon
 - `bench/bench.ps1`, `tests/occlusion_live.ps1`, `tests/parallax_live.ps1`, `scripts/devenv.sh`, `scripts/memprobe.sh`
+- Fidelity tooling: `scripts/fidelity.py` (score renders vs previews), `scripts/sheet.py` (contact
+  sheets), `scripts/layers.py` (dump a workshop scene's layers), `scripts/texinfo.py` (dump .tex),
+  debug env vars `LITEWALL_SKIP_EFFECTS=a,b`, `LITEWALL_HIDE_LAYERS=id,id`, `LITEWALL_TRACE_UNIFORMS=1`,
+  `LITEWALL_NO_EFFECTS=1`, `LITEWALL_DUMP_HLSL=dir`
+- `dist/QUICKSTART.txt` goes into the release zip; `.cargo/config.toml` links the CRT statically
 
 ## Commands to verify
 ```
@@ -135,7 +194,7 @@ powershell -ExecutionPolicy Bypass -File tests\parallax_live.ps1
 ```
 
 ## Exact next steps (Stage 4)
-1. `git push`, then re-run `tests\occlusion_live.ps1` and `tests\parallax_live.ps1` on this build.
+1. (done: occlusion_live PASS, parallax_live PASS on the fidelity build)
 2. WASAPI loopback + FFT (16/32/64 bands) only while an active scene uses AUDIOPROCESSING; feed
    `g_AudioSpectrum*` uniforms and re-enable the combo.
 3. QuickJS for SceneScript (property scripts on alpha/origin/scale/visible).

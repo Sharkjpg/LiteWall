@@ -1,7 +1,7 @@
 //! GPU renderer for Wallpaper Engine 2D scenes (image / solid layers, sprite-sheet
 //! animations). Effects are applied by `effects.rs` (Stage 3).
 
-use super::scene::{Affine, BlendMode, LayerKind, SceneDesc};
+use super::scene::{Affine, AnimProp, BlendMode, LayerKind, SceneDesc};
 use super::tex::{self, TexFormat};
 use super::vfs::Vfs;
 use crate::content::{Clock, Content, DrawTarget};
@@ -150,6 +150,8 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
         return Err("MP4 video texture (not supported yet)".into());
     }
     let mut srvs = Vec::new();
+    // Per-image (atlas page) pixel size: sprite sheets may span pages of different sizes.
+    let mut page_sizes: Vec<(f32, f32)> = Vec::new();
     let (mut w0, mut h0) = (0, 0);
     for img in &t.images {
         let Some(m0) = img.first() else { continue };
@@ -183,6 +185,7 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
             }
         };
         srvs.push(srv);
+        page_sizes.push((w0.max(1) as f32, h0.max(1) as f32));
     }
     if srvs.is_empty() {
         return Err("texture has no images".into());
@@ -192,13 +195,15 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
     let (tw, th) = if t.is_encoded() { (w0.max(1), h0.max(1)) } else { (t.tex_width.max(1), t.tex_height.max(1)) };
     let uv = [0.0, 0.0, (t.image_width as f32 / tw as f32).clamp(0.0, 1.0), (t.image_height as f32 / th as f32).clamp(0.0, 1.0)];
     let uv = if t.image_width == 0 { [0.0, 0.0, 1.0, 1.0] } else { uv };
+    // Sprite-sheet frame rectangles are in pixels of the stored atlas (the first mip), which can
+    // be larger than the header's texture size (e.g. 480x270 GIF frames packed into 2048x2048).
     let frames: Vec<SpriteUv> = t
         .frames
         .iter()
-        .map(|f| SpriteUv {
-            image: (f.image as usize).min(srvs.len() - 1),
-            uv: [f.x / tw as f32, f.y / th as f32, (f.x + f.width) / tw as f32, (f.y + f.height) / th as f32],
-            frametime: f.frametime.max(1.0 / 240.0),
+        .map(|f| {
+            let image = (f.image as usize).min(srvs.len() - 1);
+            let (aw, ah) = page_sizes.get(image).copied().unwrap_or((tw as f32, th as f32));
+            SpriteUv { image, uv: [f.x / aw, f.y / ah, (f.x + f.width) / aw, (f.y + f.height) / ah], frametime: f.frametime.max(1.0 / 240.0) }
         })
         .collect();
     let total = frames.iter().map(|f| f.frametime).sum();
@@ -251,6 +256,16 @@ mod tests {
     }
 }
 
+fn target_size(t: &DrawTarget) -> (u32, u32) {
+    unsafe {
+        let Ok(res) = t.rtv.GetResource() else { return (t.w, t.h) };
+        let Ok(tex) = windows::core::Interface::cast::<windows::Win32::Graphics::Direct3D11::ID3D11Texture2D>(&res) else { return (t.w, t.h) };
+        let mut d = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC::default();
+        tex.GetDesc(&mut d);
+        (d.Width, d.Height)
+    }
+}
+
 fn fn_wants_mouse(d: &super::particles::SystemDesc) -> bool {
     d.control_points.iter().any(|c| c.follow_mouse) || d.children.iter().any(|c| fn_wants_mouse(&c.desc))
 }
@@ -274,6 +289,7 @@ pub struct SceneContent {
     particles: Vec<ParticleLayer>,
     particle_gpu: Option<super::particle_gpu::ParticleGpu>,
     last_step: Instant,
+    has_anims: bool,
 }
 
 struct ParticleLayer {
@@ -342,7 +358,7 @@ impl SceneContent {
                     for u in &d.unsupported {
                         warnings.push(format!("#{} '{}': particles: {u} ignored", l.id, l.name));
                     }
-                    let node = super::particle_gpu::RenderNode::build(gfx, &vfs, &d, &mut tex_cache, &mut warnings);
+                    let node = super::particle_gpu::RenderNode::build(gfx, &vfs, &d, &mut tex_cache, &mut warnings, &desc.user_props);
                     let wants_mouse = fn_wants_mouse(&d);
                     let start = d.starttime;
                     let mut sim = super::particles::Sim::new(d, super::particles::Overrides::parse(&l.instance_override), l.id as u64);
@@ -371,7 +387,8 @@ impl SceneContent {
             return Err(format!("scene '{title}' has no drawable layers ({} skipped)", warnings.len()));
         }
         let effects = super::effects::EffectStack::build(gfx, &desc, &vfs, &mut warnings);
-        let animated = textures.values().flatten().any(|t| !t.frames.is_empty()) || effects.animated() || desc.camera_shake || !particles.is_empty();
+        let has_anims = desc.layers.iter().any(|l| !l.anims.is_empty());
+        let animated = textures.values().flatten().any(|t| !t.frames.is_empty()) || effects.animated() || desc.camera_shake || !particles.is_empty() || has_anims;
         for w in &warnings {
             crate::warn!("scene '{title}': {w}");
         }
@@ -394,6 +411,7 @@ impl SceneContent {
             particles,
             particle_gpu,
             last_step: now,
+            has_anims,
         })
     }
 
@@ -531,6 +549,20 @@ impl Content for SceneContent {
     }
 
     fn draw(&mut self, gfx: &Gfx, t: &DrawTarget) {
+        // Timeline keyframe animations (origin/scale/angles/alpha).
+        if self.has_anims {
+            for l in &mut self.desc.layers {
+                for a in &l.anims {
+                    let v = a.eval(t.time);
+                    match a.prop {
+                        AnimProp::Origin => l.origin = v,
+                        AnimProp::Scale => l.scale = v,
+                        AnimProp::Angles => l.angles = v,
+                        AnimProp::Alpha => l.alpha = v[0],
+                    }
+                }
+            }
+        }
         let time = self.clock.elapsed(Instant::now()).as_secs_f32();
         let to_ndc = self.scene_to_ndc(t);
         let (sx, sy) = self.camera_offset(time);
@@ -551,8 +583,14 @@ impl Content for SceneContent {
             .filter(|(_, l)| l.visible && (l.kind != LayerKind::Compose || self.effects.has_layer(l.id)))
             .map(|(i, _)| i)
             .collect();
+        // One frame copy shared by consecutive REFRACT particle layers (re-taken after any other
+        // layer draws): a scene with 100+ refracting systems would otherwise copy the frame 100+ times.
+        let mut refract_copy: Option<windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView> = None;
         for i in drawable {
             let l = &self.desc.layers[i];
+            if l.kind != LayerKind::Particle {
+                refract_copy = None;
+            }
             let mut world = self.desc.world(i);
             if let Some((px, py)) = parallax {
                 world = Affine::translate(px * l.parallax_depth[0], py * l.parallax_depth[1]).mul(&world);
@@ -572,7 +610,20 @@ impl Content for SceneContent {
                     let tint = [l.color[0] * b, l.color[1] * b, l.color[2] * b, l.alpha.clamp(0.0, 1.0)];
                     let id = l.id;
                     if let (Some(pg), Some(pl)) = (self.particle_gpu.as_ref(), self.particles.iter_mut().find(|p| p.id == id)) {
-                        pl.node.draw(gfx, pg, &self.white, &pl.sim, &m, tint);
+                        let (cx, cy) = to_ndc.apply(self.desc.width / 2.0, self.desc.height / 2.0);
+                        let persp = super::particle_gpu::Perspective::new(self.desc.height, self.desc.fov, l.origin[2], l.scale[2], [cx, cy]);
+                        // REFRACT particles need the frame drawn so far (one copy, only for them).
+                        let screen = if pl.node.needs_screen() {
+                            if refract_copy.is_none() {
+                                refract_copy = self.effects.copy_screen(gfx, t);
+                                gfx.bind_target(t.rtv, t.w, t.h);
+                            }
+                            refract_copy.clone()
+                        } else {
+                            None
+                        };
+                        let (sw, sh) = target_size(t);
+                        pl.node.draw(gfx, pg, &self.white, &pl.sim, &m, tint, &persp, screen.as_ref().map(|s| (s, sw, sh)));
                         pl.last_m = Some((m, t.screen));
                     }
                     continue;

@@ -50,7 +50,15 @@ Remove-Item -Force -ErrorAction SilentlyContinue $env:LITEWALL_LOG
 & $cli stop 2>$null | Out-Null
 $p = Start-Process -FilePath $daemon -ArgumentList "--no-tray", "--ignore-occlusion" -PassThru
 $deadline = (Get-Date).AddSeconds(10)
-do { Start-Sleep -Milliseconds 100; & $cli status *> $null } until ($LASTEXITCODE -eq 0 -or (Get-Date) -gt $deadline)
+# The probe fails until the daemon is up; under ErrorActionPreference=Stop PowerShell 5 would turn
+# its stderr into a terminating error, so probe with errors tolerated.
+do {
+    Start-Sleep -Milliseconds 100
+    $ErrorActionPreference = "Continue"
+    & $cli status *> $null
+    $ok = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = "Stop"
+} until ($ok -or (Get-Date) -gt $deadline)
 & $cli set $Monitor $Video
 if ($LASTEXITCODE -ne 0) { Stop-Process -Id $p.Id -Force; throw "set failed" }
 

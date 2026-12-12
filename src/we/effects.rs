@@ -65,6 +65,8 @@ pub struct EffectStack {
     screen_copy: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, u32, u32)>,
     active: usize,
     pub skipped: Vec<String>,
+    /// Preset user properties, for material `usershadervalues` (property → shader constant).
+    user_props: serde_json::Map<String, serde_json::Value>,
 }
 
 fn fbo_format(s: &str) -> DXGI_FORMAT {
@@ -83,23 +85,53 @@ fn rt_src(name: &str) -> TexSrc {
     }
 }
 
+/// `usershadervalues: {"<user property>": "<material constant>"}` resolved against the preset's
+/// current property values → `{"<material constant>": value}`.
+pub fn user_shader_values(mp: &serde_json::Value, props: &serde_json::Map<String, serde_json::Value>) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::new();
+    if let Some(m) = mp.get("usershadervalues").and_then(|u| u.as_object()) {
+        for (prop, key) in m {
+            if let (Some(key), Some(v)) = (key.as_str(), props.get(prop).and_then(|p| p.get("value"))) {
+                out.insert(key.to_string(), v.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Stock layer shaders LiteWall draws natively; anything else is a project/workshop shader.
+pub fn is_custom_layer_shader(shader: &str) -> bool {
+    !(shader.is_empty() || shader.starts_with("genericimage") || matches!(shader, "flat" | "composelayer" | "passthrough" | "genericropeparticle"))
+}
+
 impl EffectStack {
     fn empty(gfx: &Gfx) -> EffectStack {
         let white = gfx.texture_rgba(1, 1, &[255, 255, 255, 255], false).map(|t| t.1).expect("white texture");
-        EffectStack { layers: HashMap::new(), textures: HashMap::new(), white, pool: HashMap::new(), screen_copy: None, active: 0, skipped: vec![] }
+        EffectStack { layers: HashMap::new(), textures: HashMap::new(), white, pool: HashMap::new(), screen_copy: None, active: 0, skipped: vec![], user_props: Default::default() }
     }
 
     pub fn build(gfx: &Gfx, desc: &SceneDesc, vfs: &Vfs, warnings: &mut Vec<String>) -> EffectStack {
         let mut st = Self::empty(gfx);
+        st.user_props = desc.user_props.clone();
         if std::env::var_os("LITEWALL_NO_EFFECTS").is_some() {
             return st;
         }
         let mut progs: ProgCache = HashMap::new();
         for l in &desc.layers {
-            if !l.visible || l.effects.is_empty() {
+            let custom = l.kind == super::scene::LayerKind::Image && is_custom_layer_shader(&l.shader);
+            if !l.visible || (l.effects.is_empty() && !custom) {
                 continue;
             }
             let mut fx = LayerFx { effects: vec![] };
+            if let (true, Some(mp)) = (custom, l.material.as_deref()) {
+                match st.material_effect(gfx, vfs, &mut progs, mp) {
+                    Ok(ef) => {
+                        st.active += 1;
+                        fx.effects.push(ef);
+                    }
+                    Err(err) => warnings.push(format!("#{} '{}': custom shader '{}' skipped: {err}", l.id, l.name, l.shader)),
+                }
+            }
             for e in &l.effects {
                 if !e.visible {
                     continue;
@@ -145,7 +177,10 @@ impl EffectStack {
         if UNSUPPORTED_EFFECTS.contains(&short.as_str()) {
             return Err("needs simulation/depth features not implemented".into());
         }
-        let lookup = |p: &str| vfs.read_string(p);
+        // Debug aid: LITEWALL_SKIP_EFFECTS=shake,pulse disables effects by folder name.
+        if std::env::var("LITEWALL_SKIP_EFFECTS").is_ok_and(|v| v.split(',').any(|x| x.trim() == short)) {
+            return Err("disabled by LITEWALL_SKIP_EFFECTS".into());
+        }
         let ej = vfs.read_json(&e.file)?;
         let fbos: Vec<Fbo> = ej
             .get("fbos")
@@ -178,9 +213,34 @@ impl EffectStack {
             let mat_path = pj.get("material").and_then(|m| m.as_str()).ok_or("pass without material")?;
             let mat = vfs.read_json(mat_path)?;
             let mp = mat.get("passes").and_then(|p| p.as_array()).and_then(|a| a.first()).cloned().ok_or("material without passes")?;
-            let shader_name = mp.get("shader").and_then(|s| s.as_str()).ok_or("material without shader")?.to_string();
             let ov = e.passes.get(material_pass_index);
             material_pass_index += 1;
+            let binds: BTreeMap<u32, String> = pj
+                .get("bind")
+                .and_then(|b| b.as_array())
+                .map(|a| a.iter().filter_map(|b| Some((b.get("index")?.as_u64()? as u32, b.get("name")?.as_str()?.to_string()))).collect())
+                .unwrap_or_default();
+            let target = pj.get("target").and_then(|t| t.as_str()).map(String::from);
+            passes.push(self.build_pass(gfx, vfs, progs, &mp, ov, &binds, target, &short)?);
+        }
+        Ok(Effect { passes, fbos })
+    }
+
+    /// Build one shader pass from a material pass object (`mp`), with optional scene overrides.
+    #[allow(clippy::too_many_arguments)]
+    fn build_pass(
+        &mut self,
+        gfx: &Gfx,
+        vfs: &Vfs,
+        progs: &mut ProgCache,
+        mp: &serde_json::Value,
+        ov: Option<&super::scene::PassOverride>,
+        binds: &BTreeMap<u32, String>,
+        target: Option<String>,
+        short: &str,
+    ) -> Result<Pass, String> {
+        let lookup = |p: &str| vfs.read_string(p);
+        let shader_name = mp.get("shader").and_then(|s| s.as_str()).ok_or("material without shader")?.to_string();
             let src = shader::load_source(&lookup, &shader_name)?;
 
             let mut tex_names: Vec<Option<String>> = mp
@@ -198,11 +258,6 @@ impl EffectStack {
                     }
                 }
             }
-            let binds: BTreeMap<u32, String> = pj
-                .get("bind")
-                .and_then(|b| b.as_array())
-                .map(|a| a.iter().filter_map(|b| Some((b.get("index")?.as_u64()? as u32, b.get("name")?.as_str()?.to_string()))).collect())
-                .unwrap_or_default();
 
             // Combos: shader defaults < material < scene override.
             let mut combos: BTreeMap<String, i32> = src.combos.iter().map(|c| (c.combo.clone(), c.default)).collect();
@@ -260,13 +315,14 @@ impl EffectStack {
             // Uniforms: annotation defaults < material constants < scene constants.
             let mut uniforms = Uniforms::new();
             let consts_mat = mp.get("constantshadervalues").and_then(|c| c.as_object());
+            let user_consts = user_shader_values(mp, &self.user_props);
             for u in &src.uniforms {
                 if u.ty.starts_with("sampler") {
                     continue;
                 }
                 let mut v = u.default_value().and_then(value_to_floats);
                 if let Some(key) = u.material_key() {
-                    for m in [consts_mat, ov.map(|o| &o.constants)].into_iter().flatten() {
+                    for m in [consts_mat, Some(&user_consts), ov.map(|o| &o.constants)].into_iter().flatten() {
                         if let Some(x) = m.get(key).or_else(|| u.label().and_then(|l| m.get(l))).and_then(value_to_floats) {
                             v = Some(x);
                         }
@@ -276,14 +332,24 @@ impl EffectStack {
                     uniforms.insert(u.name.clone(), v);
                 }
             }
+            if std::env::var_os("LITEWALL_TRACE_UNIFORMS").is_some() {
+                crate::log::info(&format!("effect {short} pass uniforms: {uniforms:?}"));
+            }
             let blend = match mp.get("blending").and_then(|b| b.as_str()).unwrap_or("normal") {
                 "additive" => Blend::Additive,
                 "translucent" => Blend::Alpha,
                 _ => Blend::Opaque,
             };
-            passes.push(Pass { program: Some(prog), blend, target: pj.get("target").and_then(|t| t.as_str()).map(String::from), slots, uniforms, command: None });
-        }
-        Ok(Effect { passes, fbos })
+        Ok(Pass { program: Some(prog), blend, target, slots, uniforms, command: None })
+    }
+
+    /// A layer whose own material uses a non-stock shader (e.g. `flowimage`): run that material
+    /// as the first pass so the layer looks as authored instead of showing its raw texture 0.
+    fn material_effect(&mut self, gfx: &Gfx, vfs: &Vfs, progs: &mut ProgCache, mat_path: &str) -> Result<Effect, String> {
+        let mat = vfs.read_json(mat_path)?;
+        let mp = mat.get("passes").and_then(|p| p.as_array()).and_then(|a| a.first()).cloned().ok_or("material without passes")?;
+        let pass = self.build_pass(gfx, vfs, progs, &mp, None, &BTreeMap::new(), None, mat_path)?;
+        Ok(Effect { passes: vec![pass], fbos: vec![] })
     }
 
     pub fn animated(&self) -> bool {
@@ -360,7 +426,9 @@ impl EffectStack {
         gfx.bind_target(&a_rtv, rw, rh);
         unsafe { gfx.ctx.ClearRenderTargetView(&a_rtv, &[0.0, 0.0, 0.0, 0.0]) };
         gfx.set_blend(Blend::Opaque);
-        gfx.draw_quad(&QuadCB { uvr: uv, ..Default::default() }, Pixel::Rgba, &[Some(srv.clone())], &gfx.sampler_linear);
+        // WE applies the layer colour/brightness in the layer's own (base) pass, *before* its
+        // effects; generator effects (e.g. swirls on a black solid) must not be re-tinted.
+        gfx.draw_quad(&QuadCB { uvr: uv, tint: [tint[0], tint[1], tint[2], 1.0], ..Default::default() }, Pixel::Rgba, &[Some(srv.clone())], &gfx.sampler_linear);
 
         let mut cur = (a_srv, a_rtv);
         let mut other = (b_srv, b_rtv);
@@ -449,7 +517,7 @@ impl EffectStack {
         // Composite the processed layer with the layer's transform / blend.
         gfx.bind_target(t.rtv, t.w, t.h);
         let mut cb = SceneContent::quad_for(m, w, h);
-        cb.tint = tint;
+        cb.tint = [1.0, 1.0, 1.0, tint[3]];
         self.composite(gfx, t, &cb, &cur.0, blend, mode);
     }
 

@@ -19,6 +19,12 @@ Win32 + Direct3D 11 + Media Foundation. No Electron, no CEF, no WebView2.
 * **Tray icon** (pause/resume, reload, open log, quit) and a fast **CLI** over a named pipe.
 * **Wallpaper Engine presets**: see the stage notes in `HANDOFF.md`.
 
+## Download
+
+Grab `LiteWall-vX.Y.Z-win64.zip` from the GitHub Releases page, unzip anywhere, quit Wallpaper
+Engine, and run e.g. `litewall set all workshop:<id>` (see `QUICKSTART.txt` inside the zip;
+`litewall presets` lists every Wallpaper Engine preset found on this PC).
+
 ## Build
 
 ```
@@ -37,6 +43,7 @@ litewall pause | resume | toggle
 litewall list | status [--json]
 litewall reload | start | stop
 litewall snapshot <monitor> out.png     # renders that monitor's wallpaper to a PNG
+litewall presets [--type scene|video]   # Wallpaper Engine presets found on this PC
 litewall occlusion                      # coverage diagnostics per monitor
 ```
 

@@ -182,6 +182,8 @@ pub struct SystemDesc {
     pub sequence_multiplier: f32,
     pub control_points: Vec<ControlPoint>,
     pub children: Vec<Child>,
+    /// `flags & 4`: particles live in 3D and are drawn through the scene's perspective camera.
+    pub perspective: bool,
     /// Blocks we don't implement (reported once).
     pub unsupported: Vec<String>,
 }
@@ -220,7 +222,9 @@ pub fn parse_system(v: &Value, load: &dyn Fn(&str) -> Option<Value>, depth: u32)
             origin: v3(&e, "origin", [0.0; 3]),
             directions: v3(&e, "directions", [1.0, 1.0, 0.0]),
             speed: (f(&e, "speedmin", 0.0), f(&e, "speedmax", 0.0)),
-            rate: f(&e, "rate", 5.0).max(0.0),
+            // Audio-driven emitters (`audioprocessingmode` != 0) only fire on loud audio. LiteWall has
+            // no audio capture yet, which is what WE shows with silence: nothing.
+            rate: if f(&e, "audioprocessingmode", 0.0) != 0.0 { 0.0 } else { f(&e, "rate", 5.0).max(0.0) },
             duration: f(&e, "duration", 0.0).max(0.0),
         });
     }
@@ -353,6 +357,7 @@ pub fn parse_system(v: &Value, load: &dyn Fn(&str) -> Option<Value>, depth: u32)
         sequence_multiplier: f(v, "sequencemultiplier", 1.0),
         control_points,
         children,
+        perspective: (f(v, "flags", 0.0) as u32) & 4 != 0,
         unsupported,
     })
 }

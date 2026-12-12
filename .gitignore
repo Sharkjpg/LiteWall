@@ -4,3 +4,4 @@ target/
 /bench/out/
 /bench/media/
 *.log
+__pycache__/

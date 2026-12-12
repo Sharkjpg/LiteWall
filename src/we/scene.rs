@@ -51,6 +51,143 @@ pub fn resolve_user_properties(v: &mut Value, props: &Map<String, Value>) {
     }
 }
 
+/// Which layer property a timeline animation drives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AnimProp {
+    Origin,
+    Scale,
+    Angles,
+    Alpha,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Key {
+    pub frame: f32,
+    pub value: f32,
+    /// Bezier handles (value offsets): outgoing (`front`) and incoming (`back`).
+    pub front: f32,
+    pub back: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AnimMode {
+    Loop,
+    Mirror,
+    Single,
+}
+
+/// A WE timeline animation (`{"animation": {"c0": [keys], "options": {...}, "relative": ..}, "value": ..}`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PropAnim {
+    pub prop: AnimProp,
+    pub channels: Vec<Vec<Key>>,
+    pub fps: f32,
+    pub length: f32,
+    pub mode: AnimMode,
+    /// Relative animations are added to the static value; absolute ones replace it.
+    pub relative: bool,
+    pub base: [f32; 3],
+}
+
+impl PropAnim {
+    fn frame_at(&self, t: f32) -> f32 {
+        let f = t.max(0.0) * self.fps;
+        let len = self.length.max(1e-3);
+        match self.mode {
+            AnimMode::Loop => f % len,
+            AnimMode::Single => f.min(len),
+            AnimMode::Mirror => {
+                let m = f % (2.0 * len);
+                if m > len { 2.0 * len - m } else { m }
+            }
+        }
+    }
+
+    fn channel(keys: &[Key], f: f32) -> f32 {
+        let Some(first) = keys.first() else { return 0.0 };
+        if f <= first.frame {
+            return first.value;
+        }
+        for w in keys.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if f <= b.frame {
+                let span = (b.frame - a.frame).max(1e-6);
+                let t = ((f - a.frame) / span).clamp(0.0, 1.0);
+                // Cubic Bezier in value space with WE's handle offsets as control points.
+                let (p0, p1, p2, p3) = (a.value, a.value + a.front, b.value + b.back, b.value);
+                let u = 1.0 - t;
+                return u * u * u * p0 + 3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t * p3;
+            }
+        }
+        keys.last().unwrap().value
+    }
+
+    /// Animated value (3 components; alpha uses `[0]`).
+    pub fn eval(&self, t: f32) -> [f32; 3] {
+        let f = self.frame_at(t);
+        let mut out = self.base;
+        for (i, keys) in self.channels.iter().enumerate().take(3) {
+            if keys.is_empty() {
+                continue;
+            }
+            let v = Self::channel(keys, f);
+            out[i] = if self.relative { self.base[i] + v } else { v };
+        }
+        out
+    }
+}
+
+fn parse_anims(ob: &Value) -> Vec<PropAnim> {
+    let mut out = Vec::new();
+    for (k, prop) in [("origin", AnimProp::Origin), ("scale", AnimProp::Scale), ("angles", AnimProp::Angles), ("alpha", AnimProp::Alpha)] {
+        let Some(v) = ob.get(k) else { continue };
+        let Some(a) = v.get("animation") else { continue };
+        let opts = a.get("options");
+        let fnum = |o: Option<&Value>, k: &str, d: f32| o.and_then(|o| o.get(k)).and_then(f32_of).unwrap_or(d);
+        let mut channels = Vec::new();
+        for c in ["c0", "c1", "c2"] {
+            let keys: Vec<Key> = a
+                .get(c)
+                .and_then(|x| x.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .map(|key| Key {
+                            frame: fnum(Some(key), "frame", 0.0),
+                            value: fnum(Some(key), "value", 0.0),
+                            front: key.get("front").and_then(|h| h.get("y")).and_then(f32_of).unwrap_or(0.0),
+                            back: key.get("back").and_then(|h| h.get("y")).and_then(f32_of).unwrap_or(0.0),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            channels.push(keys);
+        }
+        if channels.iter().all(|c| c.is_empty()) {
+            continue;
+        }
+        let base = match prop {
+            AnimProp::Alpha => [v.get("value").and_then(f32_of).unwrap_or(1.0), 0.0, 0.0],
+            AnimProp::Scale => vecn(v.get("value"), [1.0; 3]),
+            _ => vecn(v.get("value"), [0.0; 3]),
+        };
+        let mode = match opts.and_then(|o| o.get("mode")).and_then(|m| m.as_str()) {
+            Some("mirror") => AnimMode::Mirror,
+            Some("single") => AnimMode::Single,
+            _ => AnimMode::Loop,
+        };
+        out.push(PropAnim {
+            prop,
+            channels,
+            fps: fnum(opts, "fps", 30.0).max(0.001),
+            length: fnum(opts, "length", 60.0).max(1.0),
+            mode,
+            relative: a.get("relative").and_then(|r| r.as_bool()).unwrap_or(false),
+            base,
+        });
+    }
+    out
+}
+
 pub fn get<'a>(o: &'a Value, k: &str) -> Option<&'a Value> {
     o.get(k).map(val).filter(|v| !v.is_null())
 }
@@ -171,6 +308,10 @@ pub struct Layer {
     pub particle: Option<String>,
     /// Per-instance particle overrides (`instanceoverride`: rate/count/size/speed/alpha/...).
     pub instance_override: Map<String, Value>,
+    /// Timeline keyframe animations on origin/scale/angles/alpha.
+    pub anims: Vec<PropAnim>,
+    /// Material file of image/solid layers (used to run non-stock layer shaders).
+    pub material: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -182,11 +323,15 @@ pub struct SceneDesc {
     /// Objects we did not import, with the reason (logged + shown in `status`).
     pub skipped: Vec<String>,
     pub camera_shake: bool,
+    /// Vertical field of view (degrees) of the perspective camera used for 3D particles.
+    pub fov: f32,
     pub camera_parallax: bool,
     pub parallax_amount: f32,
     pub parallax_delay: f32,
     pub parallax_mouse: f32,
     pub bloom: bool,
+    /// The preset's user properties (`project.json` general.properties), for `usershadervalues`.
+    pub user_props: Map<String, Value>,
 }
 
 fn texture_from_material(mat: &Value) -> (Option<String>, String, BlendMode, Map<String, Value>) {
@@ -273,6 +418,8 @@ pub fn parse_scene(scene: &Value, vfs: &Vfs) -> SceneDesc {
                 material_constants: Map::new(),
                 particle: Some(pf.to_string()),
                 instance_override: ob.get("instanceoverride").and_then(|o| o.as_object()).cloned().unwrap_or_default(),
+                anims: parse_anims(&ob),
+                material: None,
             });
             continue;
         }
@@ -315,6 +462,8 @@ pub fn parse_scene(scene: &Value, vfs: &Vfs) -> SceneDesc {
                     material_constants: Map::new(),
                     particle: None,
                     instance_override: Map::new(),
+                    anims: parse_anims(&ob),
+                    material: None,
                 });
             } else {
                 skipped.push(format!("#{id} '{name}': {}", what.unwrap()));
@@ -375,6 +524,8 @@ pub fn parse_scene(scene: &Value, vfs: &Vfs) -> SceneDesc {
             material_constants,
             particle: None,
             instance_override: Map::new(),
+            anims: parse_anims(&ob),
+            material: model.get("material").and_then(|m| m.as_str()).map(String::from),
         });
     }
     SceneDesc {
@@ -384,11 +535,13 @@ pub fn parse_scene(scene: &Value, vfs: &Vfs) -> SceneDesc {
         layers,
         skipped,
         camera_shake: bool_of(general.get("camerashake"), false),
+        fov: general.get("fov").and_then(|v| v.as_f64()).map(|f| f as f32).filter(|f| *f > 1.0 && *f < 170.0).unwrap_or(50.0),
         camera_parallax: bool_of(general.get("cameraparallax"), false),
         parallax_amount: general.get("cameraparallaxamount").and_then(f32_of).unwrap_or(0.5),
         parallax_delay: general.get("cameraparallaxdelay").and_then(f32_of).unwrap_or(0.1),
         parallax_mouse: general.get("cameraparallaxmouseinfluence").and_then(f32_of).unwrap_or(0.0),
         bloom: bool_of(general.get("bloom"), false),
+        user_props: Map::new(),
     }
 }
 
@@ -580,6 +733,30 @@ mod tests {
         assert_eq!(o[1]["visible"], json!(true));
         assert_eq!(o[2]["color"], json!("1 0 0"));
         assert_eq!(o[3]["color"], json!("0 1 0"));
+    }
+
+    #[test]
+    fn timeline_animation_evaluates() {
+        let ob = json!({
+            "alpha": {"animation": {"c0": [
+                {"frame": 0, "value": 0, "front": {"x": 1, "y": 0}, "back": {"x": -1, "y": 0}},
+                {"frame": 10, "value": 1, "front": {"x": 1, "y": 0}, "back": {"x": -1, "y": 0}}
+            ], "options": {"fps": 10, "length": 20, "mode": "loop"}}, "value": 1.0},
+            "origin": {"animation": {"c0": [{"frame": 0, "value": 0}, {"frame": 10, "value": 100}],
+                "c1": [], "c2": [], "options": {"fps": 10, "length": 10, "mode": "mirror"}, "relative": true},
+                "value": "50 60 0"}
+        });
+        let a = parse_anims(&ob);
+        assert_eq!(a.len(), 2);
+        let alpha = a.iter().find(|x| x.prop == AnimProp::Alpha).unwrap();
+        assert!(alpha.eval(0.0)[0].abs() < 1e-5);
+        assert!((alpha.eval(0.5)[0] - 0.5).abs() < 1e-3); // smooth step midpoint
+        assert!((alpha.eval(1.5)[0] - 1.0).abs() < 1e-5); // held after last key
+        assert!(alpha.eval(2.0)[0].abs() < 1e-5); // looped
+        let o = a.iter().find(|x| x.prop == AnimProp::Origin).unwrap();
+        assert_eq!(o.eval(0.0), [50.0, 60.0, 0.0]);
+        let mid = o.eval(1.5); // mirror: frame 15 -> 5
+        assert!(mid[0] > 50.0 && mid[0] < 150.0 && mid[1] == 60.0);
     }
 
     #[test]

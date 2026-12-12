@@ -254,9 +254,14 @@ pub struct Translated {
     pub samplers: BTreeMap<String, u32>,
 }
 
-/// Translate a *preprocessed* WE shader to HLSL. `varying_slots` maps varying names to
-/// TEXCOORD indices shared by VS and PS.
-pub fn translate(pre: &str, stage: Stage, varying_slots: &BTreeMap<String, u32>) -> Translated {
+/// One interpolated value shared between the stages: TEXCOORD slot, HLSL/GLSL type, array length.
+pub type VaryingSlots = BTreeMap<String, (u32, String, u32)>;
+
+/// Translate a *preprocessed* WE shader to HLSL. `varying_slots` lists every varying declared
+/// by *either* stage. Both stages emit all of them in slot order: D3D11 links VS outputs to PS
+/// inputs by register position, so a varying that only one stage declares would otherwise shift
+/// every later one (garbage inputs, e.g. black screens from `cutout_vignette`).
+pub fn translate(pre: &str, stage: Stage, varying_slots: &VaryingSlots) -> Translated {
     let mut t = Translated::default();
     let mut body = String::with_capacity(pre.len() + 1024);
     // Declarations are hoisted above everything else: WE includes often reference samplers and
@@ -335,11 +340,7 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &BTreeMap<String, u32>)
             h.push_str("static float4 gl_Position;\n");
             h.push_str(&body);
             h.push_str("\nstruct LW_VSOut {\n    float4 lw_pos : SV_Position;\n");
-            for (ty, name, n) in &t.varyings {
-                let slot = varying_slots.get(name).copied().unwrap_or(0);
-                let arr = if *n > 1 { format!("[{n}]") } else { String::new() };
-                h.push_str(&format!("    {ty} {name}{arr} : TEXCOORD{slot};\n"));
-            }
+            h.push_str(&varying_struct_members(&t.varyings, varying_slots));
             h.push_str("};\n");
             h.push_str("LW_VSOut lw_vs_main(uint lw_vid : SV_VertexID) {\n");
             h.push_str("    float2 lw_c = float2((float)(lw_vid & 1), (float)(lw_vid >> 1));\n");
@@ -359,7 +360,8 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &BTreeMap<String, u32>)
                 };
                 h.push_str(&format!("    {name} = ({init}){n};\n"));
             }
-            h.push_str("    lw_glsl_main();\n    LW_VSOut o;\n    o.lw_pos = gl_Position;\n");
+            h.push_str("    lw_glsl_main();\n");
+            h.push_str("    LW_VSOut o = (LW_VSOut)0;\n    o.lw_pos = gl_Position;\n");
             for (_, name, _) in &t.varyings {
                 h.push_str(&format!("    o.{name} = {name};\n"));
             }
@@ -372,11 +374,7 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &BTreeMap<String, u32>)
             }
             h.push_str(&body);
             h.push_str("\nstruct LW_PSIn {\n    float4 lw_pos : SV_Position;\n");
-            for (ty, name, n) in &t.varyings {
-                let slot = varying_slots.get(name).copied().unwrap_or(0);
-                let arr = if *n > 1 { format!("[{n}]") } else { String::new() };
-                h.push_str(&format!("    {ty} {name}{arr} : TEXCOORD{slot};\n"));
-            }
+            h.push_str(&varying_struct_members(&t.varyings, varying_slots));
             h.push_str("};\n");
             h.push_str("float4 lw_ps_main(LW_PSIn i) : SV_Target {\n");
             if uses_fragcoord {
@@ -390,6 +388,59 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &BTreeMap<String, u32>)
     }
     t.hlsl = h;
     t
+}
+
+/// Struct members for every shared varying, in slot order. Varyings this stage does not declare
+/// still get a member (with a `lw_unused_` prefix) so the register layout matches the other stage.
+fn varying_struct_members(own: &[(String, String, u32)], slots: &VaryingSlots) -> String {
+    let mut all: Vec<(&String, &(u32, String, u32))> = slots.iter().collect();
+    all.sort_by_key(|(_, (slot, _, _))| *slot);
+    let mut out = String::new();
+    for (name, (slot, ty, cnt)) in all {
+        let (ty, cnt, member) = match own.iter().find(|(_, n, _)| n == name) {
+            Some((t, n, c)) => (t.clone(), (*c).max(*cnt), n.clone()),
+            None => (ty.clone(), *cnt, format!("lw_unused_{name}")),
+        };
+        let arr = if cnt > 1 { format!("[{cnt}]") } else { String::new() };
+        out.push_str(&format!("    {ty} {member}{arr} : TEXCOORD{slot};\n"));
+    }
+    // Varyings missing from the slot table (should not happen) keep working, after the shared ones.
+    let mut extra = slots.values().map(|(s, _, c)| s + c).max().unwrap_or(0);
+    for (ty, name, n) in own {
+        if !slots.contains_key(name) {
+            let arr = if *n > 1 { format!("[{n}]") } else { String::new() };
+            out.push_str(&format!("    {ty} {name}{arr} : TEXCOORD{extra};\n"));
+            extra += (*n).max(1);
+        }
+    }
+    out
+}
+
+/// Collect the varyings of both stages and assign shared TEXCOORD slots.
+pub fn varying_slots(stages: &[&str]) -> VaryingSlots {
+    let mut names: BTreeMap<String, (u32, String)> = BTreeMap::new();
+    for pre in stages {
+        for line in pre.lines() {
+            let s = line.trim();
+            if let Some(rest) = s.strip_prefix("varying ") {
+                let rest = rest.replace(" [ ", "[").replace(" [", "[").replace("[ ", "[").replace(" ]", "]");
+                let toks: Vec<&str> = rest.trim().trim_end_matches(';').trim().split_whitespace().collect();
+                if toks.len() >= 2 {
+                    let (base, cnt) = split_array(toks[toks.len() - 1].trim_end_matches(';'));
+                    let ty = toks[toks.len() - 2].to_string();
+                    let e = names.entry(base).or_insert((1, ty));
+                    e.0 = e.0.max(cnt);
+                }
+            }
+        }
+    }
+    let mut slots = VaryingSlots::new();
+    let mut next = 0;
+    for (n, (cnt, ty)) in names {
+        slots.insert(n, (next, ty, cnt));
+        next += cnt;
+    }
+    slots
 }
 
 fn split_array(name: &str) -> (String, u32) {
@@ -605,26 +656,7 @@ pub fn build_program(gfx: &Gfx, name: &str, src: &ShaderSource, combos: &BTreeMa
     let vpre = preprocess(&src.vert, &format!("{name}.vert"), combos)?;
     let fpre = preprocess(&src.frag, &format!("{name}.frag"), combos)?;
     // Shared varying slot assignment (by name) so VS outputs link to PS inputs.
-    let mut names: BTreeMap<String, u32> = BTreeMap::new();
-    for pre in [&vpre, &fpre] {
-        for line in pre.lines() {
-            let s = line.trim();
-            if let Some(rest) = s.strip_prefix("varying ") {
-                let rest = rest.replace(" [ ", "[").replace(" [", "[").replace("[ ", "[").replace(" ]", "]");
-                if let Some(n) = rest.trim().trim_end_matches(';').trim().split_whitespace().nth(1) {
-                    let (base, cnt) = split_array(n.trim_end_matches(';'));
-                    let e = names.entry(base).or_insert(1);
-                    *e = (*e).max(cnt);
-                }
-            }
-        }
-    }
-    let mut slots: BTreeMap<String, u32> = BTreeMap::new();
-    let mut next = 0;
-    for (n, cnt) in names {
-        slots.insert(n, next);
-        next += cnt;
-    }
+    let slots = varying_slots(&[&vpre, &fpre]);
     let vt = translate(&vpre, Stage::Vertex, &slots);
     let ft = translate(&fpre, Stage::Pixel, &slots);
     let vcode = compile_hlsl(&vt.hlsl, &format!("{name}.vert"), "lw_vs_main", "vs_5_0")?;
@@ -789,10 +821,32 @@ mod tests {
         let defs = BTreeMap::new();
         let vpre = preprocess(&src.vert, "t.vert", &defs).unwrap();
         let fpre = preprocess(&src.frag, "t.frag", &defs).unwrap();
-        let slots: BTreeMap<String, u32> = [("v_TexCoord".to_string(), 0)].into();
+        let slots = varying_slots(&[&vpre, &fpre]);
         let vt = translate(&vpre, Stage::Vertex, &slots);
         let ft = translate(&fpre, Stage::Pixel, &slots);
         assert_eq!(ft.samplers.get("g_Texture0"), Some(&0));
+        compile_hlsl(&vt.hlsl, "t.vert", "lw_vs_main", "vs_5_0").unwrap_or_else(|e| panic!("{e}\n{}", vt.hlsl));
+        compile_hlsl(&ft.hlsl, "t.frag", "lw_ps_main", "ps_5_0").unwrap_or_else(|e| panic!("{e}\n{}", ft.hlsl));
+    }
+
+    /// Regression: a varying declared only in the VS must not shift the PS input registers.
+    #[test]
+    fn vs_only_varyings_keep_ps_layout_aligned() {
+        let vert = "attribute vec3 a_Position;\nattribute vec2 a_TexCoord;\nvarying vec3 v_TexCoord;\nvarying vec2 v_Ratio;\nvarying vec2 v_Base;\nvarying vec2 v_CutUV;\n\
+                    void main() { gl_Position = vec4(a_Position, 1.0); v_TexCoord = vec3(a_TexCoord, 0.0); v_Ratio = vec2(9.0, 9.0); v_CutUV = a_TexCoord; }\n";
+        let frag = "varying vec3 v_TexCoord;\nvarying vec2 v_CutUV;\nvoid main() { gl_FragColor = vec4(v_CutUV, v_TexCoord.x, 1.0); }\n";
+        let defs = BTreeMap::new();
+        let vpre = preprocess(vert, "t.vert", &defs).unwrap();
+        let fpre = preprocess(frag, "t.frag", &defs).unwrap();
+        let slots = varying_slots(&[&vpre, &fpre]);
+        let vt = translate(&vpre, Stage::Vertex, &slots);
+        let ft = translate(&fpre, Stage::Pixel, &slots);
+        let members = |h: &str, s: &str| -> Vec<String> {
+            let st = &h[h.find(s).unwrap()..];
+            let st = &st[..st.find("};").unwrap()];
+            st.lines().filter_map(|l| l.split(':').nth(1)).map(|x| x.trim().trim_end_matches(';').to_string()).collect()
+        };
+        assert_eq!(members(&vt.hlsl, "struct LW_VSOut"), members(&ft.hlsl, "struct LW_PSIn"));
         compile_hlsl(&vt.hlsl, "t.vert", "lw_vs_main", "vs_5_0").unwrap_or_else(|e| panic!("{e}\n{}", vt.hlsl));
         compile_hlsl(&ft.hlsl, "t.frag", "lw_ps_main", "ps_5_0").unwrap_or_else(|e| panic!("{e}\n{}", ft.hlsl));
     }

@@ -1,0 +1,43 @@
+LiteWall - lightweight live wallpapers for Windows 11
+=====================================================
+
+Files
+  litewalld.exe   the wallpaper daemon (runs in the background, tray icon, no console window)
+  litewall.exe    the command-line controller
+Keep both in the same folder. Nothing to install; no admin rights needed.
+
+Before you start
+  Quit Wallpaper Engine (tray icon -> Quit). Both programs draw behind the desktop icons, so
+  only one should run at a time. LiteWall reads your Wallpaper Engine Steam Workshop items and
+  the Wallpaper Engine "assets" folder directly; Wallpaper Engine must stay installed but must
+  not be running.
+
+Quick start (open a terminal in this folder)
+  litewall presets                          list every Wallpaper Engine preset it found
+  litewall presets --type scene             only scenes (also: video, web, application)
+  litewall set all workshop:1372945451      show a Workshop preset on every monitor
+  litewall set primary workshop:<id>        ... or only on the primary monitor
+  litewall set 2 "D:\Videos\loop.mp4"       any local video / GIF / WebP / PNG / JPG
+  litewall list                             monitors (1..N left to right) and what each shows
+  litewall status                           what is playing / paused and why
+  litewall pause | resume                   pause or resume everything
+  litewall clear all                        back to the normal Windows wallpaper
+  litewall stop                             quit the daemon (same as tray -> Quit)
+
+`set` starts the daemon automatically. Your choices are remembered
+(%APPDATA%\LiteWall\config.json) and restored the next time litewalld.exe starts.
+To start LiteWall with Windows, put a shortcut to litewalld.exe in shell:startup.
+
+What is supported
+  * Video presets and local videos (.mp4 .webm .mkv): GPU hardware decoding only.
+  * 2D scene presets: image layers, Wallpaper Engine effects/shaders, particles, timeline
+    animations, parallax, user-property defaults.
+  * Rendering pauses automatically (0% GPU) on any monitor covered by a maximized or
+    fullscreen window, e.g. games.
+
+Not supported (the preset is skipped with a clear message, nothing is launched)
+  * "web" presets (would need a browser engine) and "application" presets (never run, for safety)
+  * 3D scenes made of .mdl models, text layers, SceneScript (JavaScript) logic,
+    audio-reactive motion (shows as if silent), sound playback.
+
+Logs: %LOCALAPPDATA%\LiteWall\litewall.log
