@@ -37,6 +37,7 @@ struct Pass {
     target: Option<String>,
     slots: Vec<(u32, TexSrc)>,
     uniforms: Uniforms,
+    needs_resolution_fallback: bool,
     command: Option<(String, String, String)>, // (command, source, target)
 }
 
@@ -207,7 +208,7 @@ impl EffectStack {
             if let Some(cmd) = pj.get("command").and_then(|c| c.as_str()) {
                 let src = pj.get("source").and_then(|c| c.as_str()).unwrap_or("previous").to_string();
                 let dst = pj.get("target").and_then(|c| c.as_str()).unwrap_or("").to_string();
-                passes.push(Pass { program: None, blend: Blend::Opaque, target: None, slots: vec![], uniforms: Uniforms::new(), command: Some((cmd.to_string(), src, dst)) });
+                passes.push(Pass { program: None, blend: Blend::Opaque, target: None, slots: vec![], uniforms: Uniforms::new(), needs_resolution_fallback: false, command: Some((cmd.to_string(), src, dst)) });
                 continue;
             }
             let mat_path = pj.get("material").and_then(|m| m.as_str()).ok_or("pass without material")?;
@@ -340,7 +341,9 @@ impl EffectStack {
                 "translucent" => Blend::Alpha,
                 _ => Blend::Opaque,
             };
-        Ok(Pass { program: Some(prog), blend, target, slots, uniforms, command: None })
+        let needs_resolution_fallback = !uniforms.contains_key("g_Texture0Resolution")
+            && !slots.iter().any(|(slot, _)| *slot == 0);
+        Ok(Pass { program: Some(prog), blend, target, slots, uniforms, needs_resolution_fallback, command: None })
     }
 
     /// A layer whose own material uses a non-stock shader (e.g. `flowimage`): run that material
@@ -432,8 +435,8 @@ impl EffectStack {
 
         let mut cur = (a_srv, a_rtv);
         let mut other = (b_srv, b_rtv);
-        let Some(fx) = self.layers.remove(&id) else { return };
-        for e in &fx.effects {
+        let Some(mut fx) = self.layers.remove(&id) else { return };
+        for e in &mut fx.effects {
             let mut named: HashMap<String, NamedRt> = HashMap::new();
             for (i, f) in e.fbos.iter().enumerate() {
                 let (fw, fh) = ((rw / f.scale).max(1), (rh / f.scale).max(1));
@@ -441,7 +444,7 @@ impl EffectStack {
                     named.insert(f.name.clone(), (s, r, fw, fh));
                 }
             }
-            for p in &e.passes {
+            for p in &mut e.passes {
                 if let Some((cmd, src, dst)) = &p.command {
                     if cmd == "swap" {
                         if let (Some(a), Some(b)) = (named.get(src).cloned(), named.get(dst).cloned()) {
@@ -463,9 +466,9 @@ impl EffectStack {
                     Some((_, r, fw, fh)) => (r.clone(), *fw, *fh, true),
                     None => (other.1.clone(), rw, rh, false),
                 };
-                let mut srvs: Vec<Option<ID3D11ShaderResourceView>> = vec![None; 8];
-                let mut samplers: Vec<Option<ID3D11SamplerState>> = vec![Some(gfx.sampler_linear.clone()); 8];
-                let mut u = p.uniforms.clone();
+                let mut srvs = std::array::from_fn::<_, 8, _>(|_| None);
+                let mut samplers = std::array::from_fn::<_, 8, _>(|_| Some(gfx.sampler_linear.clone()));
+                let u = &mut p.uniforms;
                 for (slot, s) in &p.slots {
                     let full = [rw as f32, rh as f32, rw as f32, rh as f32];
                     let (v, res, wrap) = match s {
@@ -491,16 +494,26 @@ impl EffectStack {
                             samplers[*slot as usize] = Some(gfx.sampler_wrap.clone());
                         }
                     }
-                    u.insert(format!("g_Texture{slot}Resolution"), res.to_vec());
+                    const RES: [&str; 8] = [
+                        "g_Texture0Resolution", "g_Texture1Resolution", "g_Texture2Resolution", "g_Texture3Resolution",
+                        "g_Texture4Resolution", "g_Texture5Resolution", "g_Texture6Resolution", "g_Texture7Resolution",
+                    ];
+                    if let Some(key) = RES.get(*slot as usize) {
+                        update_uniform(u, key, &res);
+                    } else {
+                        update_uniform(u, &format!("g_Texture{slot}Resolution"), &res);
+                    }
                 }
-                u.entry("g_Texture0Resolution".into()).or_insert(vec![rw as f32, rh as f32, rw as f32, rh as f32]);
-                set_globals(&mut u, time, ow, oh, t);
+                if p.needs_resolution_fallback {
+                    update_uniform(u, "g_Texture0Resolution", &[rw as f32, rh as f32, rw as f32, rh as f32]);
+                }
+                set_globals(u, time, ow, oh, t);
                 gfx.bind_target(&out_rtv, ow, oh);
                 if !to_named {
                     unsafe { gfx.ctx.ClearRenderTargetView(&out_rtv, &[0.0, 0.0, 0.0, 0.0]) };
                 }
                 gfx.set_blend(p.blend);
-                prog.bind(gfx, &u);
+                prog.bind(gfx, u);
                 unsafe {
                     gfx.ctx.PSSetShaderResources(0, Some(&srvs));
                     gfx.ctx.PSSetSamplers(0, Some(&samplers));
@@ -535,8 +548,35 @@ impl EffectStack {
     }
 }
 
+#[test]
+fn globals_reuse_storage_across_targets() {
+    let gfx = Gfx::new().unwrap();
+    let (_, rtv, _) = gfx.render_texture(8, 8, DXGI_FORMAT_R8G8B8A8_UNORM).unwrap();
+    let mut t = DrawTarget { rtv: &rtv, w: 8, h: 8, fit: crate::config::Fit::Cover, time: 0.0, screen: [0; 4] };
+    let mut u = Uniforms::new();
+    u.insert("g_Alpha".into(), vec![0.25]);
+    set_globals(&mut u, 1.0, 8, 8, &t);
+    let ptr = u["g_Time"].as_ptr();
+    t.w = 4;
+    set_globals(&mut u, 2.0, 4, 8, &t);
+    assert_eq!(u["g_Time"], [2.0]);
+    assert_eq!(u["g_Screen"], [4.0, 8.0, 0.5]);
+    assert_eq!(u["g_TexelSize"], [0.25, 0.125]);
+    assert_eq!(u["g_Alpha"], [0.25]);
+    assert_eq!(ptr, u["g_Time"].as_ptr());
+}
+
+fn update_uniform(u: &mut Uniforms, key: &str, values: &[f32]) {
+    if let Some(buf) = u.get_mut(key) {
+        buf.clear();
+        buf.extend_from_slice(values);
+    } else {
+        u.insert(key.into(), values.to_vec());
+    }
+}
+
 fn set_globals(u: &mut Uniforms, time: f32, w: u32, h: u32, t: &DrawTarget) {
-    let ident = vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let ident = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
     for m in [
         "g_ModelViewProjectionMatrix",
         "g_ModelViewProjectionMatrixInverse",
@@ -549,22 +589,22 @@ fn set_globals(u: &mut Uniforms, time: f32, w: u32, h: u32, t: &DrawTarget) {
         "g_EffectModelViewProjectionMatrixInverse",
         "g_EffectModelMatrix",
     ] {
-        u.insert(m.into(), ident.clone());
+        update_uniform(u, m, &ident);
     }
-    u.insert("g_Time".into(), vec![time]);
+    update_uniform(u, "g_Time", &[time]);
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() % 86400).unwrap_or(0);
-    u.insert("g_Daytime".into(), vec![secs as f32 / 86400.0]);
-    u.insert("g_TexelSize".into(), vec![1.0 / w as f32, 1.0 / h as f32]);
-    u.insert("g_TexelSizeHalf".into(), vec![0.5 / w as f32, 0.5 / h as f32]);
-    u.insert("g_Screen".into(), vec![t.w as f32, t.h as f32, t.w as f32 / t.h.max(1) as f32]);
+    update_uniform(u, "g_Daytime", &[secs as f32 / 86400.0]);
+    update_uniform(u, "g_TexelSize", &[1.0 / w as f32, 1.0 / h as f32]);
+    update_uniform(u, "g_TexelSizeHalf", &[0.5 / w as f32, 0.5 / h as f32]);
+    update_uniform(u, "g_Screen", &[t.w as f32, t.h as f32, t.w as f32 / t.h.max(1) as f32]);
     let c = cursor_uv(t);
-    u.insert("g_PointerPosition".into(), c.to_vec());
-    u.insert("g_PointerPositionLast".into(), c.to_vec());
-    u.insert("g_ParallaxPosition".into(), vec![0.5, 0.5]);
-    u.entry("g_Color".into()).or_insert(vec![1.0, 1.0, 1.0]);
-    u.entry("g_Alpha".into()).or_insert(vec![1.0]);
-    u.entry("g_UserAlpha".into()).or_insert(vec![1.0]);
-    u.entry("g_Brightness".into()).or_insert(vec![1.0]);
+    update_uniform(u, "g_PointerPosition", &c);
+    update_uniform(u, "g_PointerPositionLast", &c);
+    update_uniform(u, "g_ParallaxPosition", &[0.5, 0.5]);
+    if !u.contains_key("g_Color") { u.insert("g_Color".into(), vec![1.0, 1.0, 1.0]); }
+    if !u.contains_key("g_Alpha") { u.insert("g_Alpha".into(), vec![1.0]); }
+    if !u.contains_key("g_UserAlpha") { u.insert("g_UserAlpha".into(), vec![1.0]); }
+    if !u.contains_key("g_Brightness") { u.insert("g_Brightness".into(), vec![1.0]); }
 }
 
 /// Cursor position in the target's UV space (0.5,0.5 when unknown).
