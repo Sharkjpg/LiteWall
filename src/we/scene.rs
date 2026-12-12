@@ -198,7 +198,7 @@ pub fn f32_of(v: &Value) -> Option<f32> {
         Value::String(s) => s.trim().parse().ok(),
         Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
         _ => None,
-    }
+    }.filter(|x| x.is_finite())
 }
 
 /// Parse "x y z" strings (or numbers / arrays) into N floats, filling missing with `def`.
@@ -207,7 +207,7 @@ pub fn vecn<const N: usize>(v: Option<&Value>, def: [f32; N]) -> [f32; N] {
     match v.map(val) {
         Some(Value::String(s)) => {
             for (i, p) in s.split_whitespace().take(N).enumerate() {
-                if let Ok(x) = p.parse() {
+                if let Some(x) = p.parse::<f32>().ok().filter(|x| x.is_finite()) {
                     out[i] = x;
                 }
             }
@@ -219,9 +219,8 @@ pub fn vecn<const N: usize>(v: Option<&Value>, def: [f32; N]) -> [f32; N] {
                 }
             }
         }
-        Some(Value::Number(n)) => {
-            let f = n.as_f64().unwrap_or(0.0) as f32;
-            out = [f; N];
+        Some(n @ Value::Number(_)) => {
+            if let Some(f) = f32_of(n) { out = [f; N]; }
         }
         _ => {}
     }
@@ -232,7 +231,11 @@ pub fn bool_of(v: Option<&Value>, def: bool) -> bool {
     match v.map(val) {
         Some(Value::Bool(b)) => *b,
         Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0) != 0.0,
-        Some(Value::String(s)) => s == "true" || s == "1",
+        Some(Value::String(s)) => match s.trim() {
+            "true" | "1" => true,
+            "false" | "0" => false,
+            _ => def,
+        },
         _ => def,
     }
 }
@@ -675,6 +678,16 @@ mod tests {
             {"id":6,"parent":7,"particle":"light"}, {"id":7,"parent":6}
         ]}), &Vfs::new(None, None, None));
         assert_eq!(s.drawable().map(|(_, l)| l.id).collect::<Vec<_>>(), [4, 6]);
+    }
+
+    #[test]
+    fn malformed_scene_defaults() {
+        assert_eq!(f32_of(&json!("NaN")), None);
+        assert_eq!(f32_of(&json!(1e100)), None);
+        assert_eq!(vecn(Some(&json!("1 inf -2")), [9.0; 3]), [1.0, 9.0, -2.0]);
+        assert_eq!(vecn(Some(&json!(1e100)), [9.0; 2]), [9.0; 2]);
+        assert!(bool_of(Some(&json!("unexpected")), true));
+        assert!(!bool_of(Some(&json!("false")), true));
     }
 
     #[test]
