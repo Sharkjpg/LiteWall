@@ -426,8 +426,15 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &VaryingSlots) -> Trans
             }
             h.push_str("    lw_glsl_main();\n");
             h.push_str("    LW_VSOut o = (LW_VSOut)0;\n    o.lw_pos = gl_Position;\n");
-            for (_, name, _) in &t.varyings {
-                h.push_str(&format!("    o.{name} = {name};\n"));
+            for (ty, name, count) in &t.varyings {
+                if ty == "float" && *count == 32 {
+                    for k in 0..32 {
+                        let (reg, lane) = (k / 4, k % 4);
+                        h.push_str(&format!("    o.{name}[{reg}][{lane}] = {name}[{k}];\n"));
+                    }
+                } else {
+                    h.push_str(&format!("    o.{name} = {name};\n"));
+                }
             }
             h.push_str("    return o;\n}\n");
         }
@@ -444,8 +451,15 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &VaryingSlots) -> Trans
             if uses_fragcoord {
                 h.push_str("    gl_FragCoord = i.lw_pos;\n");
             }
-            for (_, name, _) in &t.varyings {
-                h.push_str(&format!("    {name} = i.{name};\n"));
+            for (ty, name, count) in &t.varyings {
+                if ty == "float" && *count == 32 {
+                    for k in 0..32 {
+                        let (reg, lane) = (k / 4, k % 4);
+                        h.push_str(&format!("    {name}[{k}] = i.{name}[{reg}][{lane}];\n"));
+                    }
+                } else {
+                    h.push_str(&format!("    {name} = i.{name};\n"));
+                }
             }
             h.push_str("    gl_FragColor = float4(0.0, 0.0, 0.0, 1.0);\n    lw_glsl_main();\n    return gl_FragColor;\n}\n");
         }
@@ -465,6 +479,12 @@ fn varying_struct_members(own: &[(String, String, u32)], slots: &VaryingSlots) -
             Some((t, n, c)) => (t.clone(), (*c).max(*cnt), n.clone()),
             None => (ty.clone(), *cnt, format!("lw_unused_{name}")),
         };
+        // HLSL puts each scalar array element in a separate interpolator. Pack
+        // the 32 spectrum bins into eight registers, preserving every component.
+        if ty == "float" && cnt == 32 {
+            out.push_str(&format!("    float4 {member}[8] : TEXCOORD{slot};\n"));
+            continue;
+        }
         let arr = if cnt > 1 {
             format!("[{cnt}]")
         } else {
@@ -518,8 +538,9 @@ pub fn varying_slots(stages: &[&str]) -> VaryingSlots {
     let mut slots = VaryingSlots::new();
     let mut next = 0;
     for (n, (cnt, ty)) in names {
+        let width = if ty == "float" && cnt == 32 { 8 } else { cnt };
         slots.insert(n, (next, ty, cnt));
-        next += cnt;
+        next += width;
     }
     slots
 }
@@ -822,6 +843,49 @@ pub fn build_program(
 ) -> Result<Program, String> {
     let vpre = preprocess(&src.vert, &format!("{name}.vert"), combos)?;
     let fpre = preprocess(&src.frag, &format!("{name}.frag"), combos)?;
+    // Normalize only the known preprocessed signatures. Preserve compiler diagnostics
+    // for other variants; never change the files in the asset or Workshop directories.
+    let vpre = match name {
+        "effects/fluidsimulation_clear" => {
+            vpre.replace("pow ( u_Pressure ,", "pow ( abs(u_Pressure) ,")
+        }
+        "workshop/2799421411/effects/audio_responsive_oscilloscope" => vpre.replace(
+            "pow ( balance * amplitude ,",
+            "pow ( abs(balance * amplitude) ,",
+        ),
+        _ => vpre,
+    };
+    let fpre = match name {
+        "workshop/2799421411/effects/audio_responsive_oscilloscope" => fpre.replace(
+            "( v_TexCoord - 0.5 ) * vec2 ( ratio",
+            "( v_TexCoord.xy - 0.5 ) * vec2 ( ratio",
+        ),
+        "effects/depthparallax" if fpre.contains("float numLayers = 24 ;") => fpre.replace(
+            "for ( float i = 0.0 ; currentLayerDepth",
+            "[unroll(24)] for ( float i = 0.0 ; currentLayerDepth",
+        ),
+        "effects/lightshafts" => {
+            fpre.replace("pow ( fx , g_Exponent", "pow ( abs(fx) , g_Exponent")
+        }
+        "effects/pulse" => fpre.replace("pow ( pulse , g_Power", "pow ( abs(pulse) , g_Power"),
+        "effects/shimmer" => fpre
+            .replace("rotateVec2 ( v_TexCoord ,", "rotateVec2 ( v_TexCoord.xy ,")
+            .replace(
+                "vec3 shimmerColor = texSample2D ( g_Texture3 , frac ( shimmerCoord ) ) ;",
+                "vec3 shimmerColor = texSample2D ( g_Texture3 , frac ( shimmerCoord ) ).rgb ;",
+            ),
+        "workshop/2545066564/effects/water_caustics"
+            if vpre.contains("varying vec4 v_TexCoord") && fpre.contains("v_TexCoord . zw") =>
+        {
+            fpre.replace("varying vec2 v_TexCoord", "varying vec4 v_TexCoord")
+                .replace("pow ( c , 1.4 )", "pow ( abs(c) , 1.4 )")
+                .replace(
+                    "texSample2D ( g_Texture0 , v_TexCoord )",
+                    "texSample2D ( g_Texture0 , v_TexCoord.xy )",
+                )
+        }
+        _ => fpre,
+    };
     // Shared varying slot assignment (by name) so VS outputs link to PS inputs.
     let slots = varying_slots(&[&vpre, &fpre]);
     let vt = translate(&vpre, Stage::Vertex, &slots);

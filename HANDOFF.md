@@ -1,5 +1,8 @@
 # LiteWall — HANDOFF
 
+## VRAM branch (238c385) — Phase 1
+Formatting only e2f8874. `python tests/shaders_check.py target/debug/litewall.exe`: originally six stock compiler warnings, now 48/48 with no compiler warnings. Preserve unrelated asset diagnostics (refractnormal, waterflowphase, waterripplenormal absent). Normalize matched HLSL signatures only: fixed-count depth unroll, explicit vector projections and nonnegative pow domains. Water caustics uses the supplied vec4 mask UV; 32 scalar audio varyings now occupy eight float4 registers. 2559267316 and 2956847316 smoke passed with no diagnostics on the targeted passes (hue_shift and gradient_color still warn). No audio runtime implied.
+
 _Audit worktree: audit/parity-efficiency, base f2c6a8d. See Phase 4 results for the latest measured state. Historical release notes follow the audit._
 
 ## Audit branch — Phase 1, baseline f2c6a8d (historical entries below are not acceptance tests)
