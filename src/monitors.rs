@@ -38,14 +38,22 @@ pub fn resolve_selector(monitors: &[Monitor], sel: &str) -> Result<Vec<usize>, S
         if n >= 1 && n <= monitors.len() {
             return Ok(vec![n - 1]);
         }
-        return Err(format!("monitor index {n} out of range 1..={}", monitors.len()));
+        return Err(format!(
+            "monitor index {n} out of range 1..={}",
+            monitors.len()
+        ));
     }
     let want = s.trim_start_matches(r"\\.\").to_ascii_uppercase();
     monitors
         .iter()
         .position(|m| m.short_name().eq_ignore_ascii_case(&want))
         .map(|i| vec![i])
-        .ok_or_else(|| format!("unknown monitor '{s}' (use 1..={}, primary, all, or DISPLAYn)", monitors.len()))
+        .ok_or_else(|| {
+            format!(
+                "unknown monitor '{s}' (use 1..={}, primary, all, or DISPLAYn)",
+                monitors.len()
+            )
+        })
 }
 
 /// Sort left-to-right, then top-to-bottom, so indices match physical layout.
@@ -64,10 +72,23 @@ pub fn enumerate() -> Vec<Monitor> {
         let mut mi = MONITORINFOEXW::default();
         mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
         if GetMonitorInfoW(h, &mut mi as *mut MONITORINFOEXW as *mut MONITORINFO).as_bool() {
-            let len = mi.szDevice.iter().position(|&c| c == 0).unwrap_or(mi.szDevice.len());
+            let len = mi
+                .szDevice
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(mi.szDevice.len());
             let device = String::from_utf16_lossy(&mi.szDevice[..len]);
-            let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
-            let refresh = if EnumDisplaySettingsW(PCWSTR(mi.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm).as_bool() {
+            let mut dm = DEVMODEW {
+                dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            let refresh = if EnumDisplaySettingsW(
+                PCWSTR(mi.szDevice.as_ptr()),
+                ENUM_CURRENT_SETTINGS,
+                &mut dm,
+            )
+            .as_bool()
+            {
                 dm.dmDisplayFrequency
             } else {
                 60
@@ -108,7 +129,11 @@ mod tests {
     }
     #[test]
     fn selectors() {
-        let mut v = vec![m("DISPLAY2", 0, true), m("DISPLAY1", -1920, false), m("DISPLAY3", 2560, false)];
+        let mut v = vec![
+            m("DISPLAY2", 0, true),
+            m("DISPLAY1", -1920, false),
+            m("DISPLAY3", 2560, false),
+        ];
         sort_monitors(&mut v);
         assert_eq!(v[0].short_name(), "DISPLAY1");
         assert_eq!(resolve_selector(&v, "1").unwrap(), vec![0]);

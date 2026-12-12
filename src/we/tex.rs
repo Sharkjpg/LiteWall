@@ -159,7 +159,9 @@ pub fn parse(b: &[u8]) -> Result<Tex, String> {
     let mut r = R { b, o: 0 };
     let texv = r.nstring(16)?;
     if texv != "TEXV0005" {
-        return Err(format!("tex: unsupported container {texv:?} (only TEXV0005)"));
+        return Err(format!(
+            "tex: unsupported container {texv:?} (only TEXV0005)"
+        ));
     }
     let texi = r.nstring(16)?;
     if texi != "TEXI0001" {
@@ -216,11 +218,16 @@ pub fn parse(b: &[u8]) -> Result<Tex, String> {
             }
             let raw = r.bytes(size as usize)?;
             let data = if lz4 {
-                lz4_flex::block::decompress(raw, decompressed).map_err(|e| format!("tex: LZ4: {e}"))?
+                lz4_flex::block::decompress(raw, decompressed)
+                    .map_err(|e| format!("tex: LZ4: {e}"))?
             } else {
                 raw.to_vec()
             };
-            mips.push(Mip { width, height, data });
+            mips.push(Mip {
+                width,
+                height,
+                data,
+            });
         }
         images.push(mips);
     }
@@ -283,8 +290,16 @@ pub fn parse(b: &[u8]) -> Result<Tex, String> {
 impl Tex {
     /// UV extent of the visible image inside the padded texture.
     pub fn uv_extent(&self) -> (f32, f32) {
-        let fw = if self.tex_width > 0 { self.image_width as f32 / self.tex_width as f32 } else { 1.0 };
-        let fh = if self.tex_height > 0 { self.image_height as f32 / self.tex_height as f32 } else { 1.0 };
+        let fw = if self.tex_width > 0 {
+            self.image_width as f32 / self.tex_width as f32
+        } else {
+            1.0
+        };
+        let fh = if self.tex_height > 0 {
+            self.image_height as f32 / self.tex_height as f32
+        } else {
+            1.0
+        };
         (fw.clamp(0.0, 1.0), fh.clamp(0.0, 1.0))
     }
 
@@ -299,9 +314,13 @@ impl Tex {
             TexFormat::Rgba8888 => (m.data.len() >= px * 4).then(|| m.data[..px * 4].to_vec()),
             TexFormat::Rg88 => (m.data.len() >= px * 2).then(|| {
                 // WE uses RG88 as luminance + alpha.
-                m.data[..px * 2].chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect()
+                m.data[..px * 2]
+                    .chunks_exact(2)
+                    .flat_map(|c| [c[0], c[0], c[0], c[1]])
+                    .collect()
             }),
-            TexFormat::R8 => (m.data.len() >= px).then(|| m.data[..px].iter().flat_map(|&l| [l, l, l, 255]).collect()),
+            TexFormat::R8 => (m.data.len() >= px)
+                .then(|| m.data[..px].iter().flat_map(|&l| [l, l, l, 255]).collect()),
             _ => None,
         }
     }
@@ -309,12 +328,17 @@ impl Tex {
     /// Decode the first image to RGBA8 on the CPU (for previews, tests and tooling).
     /// Handles encoded (PNG/JPEG...), raw and DXT1/3/5 payloads.
     pub fn decode_rgba(&self) -> Result<(u32, u32, Vec<u8>), String> {
-        let m = self.images.first().and_then(|i| i.first()).ok_or("tex: no image data")?;
+        let m = self
+            .images
+            .first()
+            .and_then(|i| i.first())
+            .ok_or("tex: no image data")?;
         if self.is_mp4 {
             return Err("tex: MP4 video texture".into());
         }
         if self.is_encoded() {
-            let img = image::load_from_memory(&m.data).map_err(|e| format!("tex: embedded image: {e}"))?;
+            let img = image::load_from_memory(&m.data)
+                .map_err(|e| format!("tex: embedded image: {e}"))?;
             let rgba = img.into_rgba8();
             return Ok((rgba.width(), rgba.height(), rgba.into_raw()));
         }
@@ -322,7 +346,11 @@ impl Tex {
             return Ok((m.width, m.height, rgba));
         }
         if self.format.is_block_compressed() {
-            return Ok((m.width, m.height, decode_bc(self.format, m.width, m.height, &m.data)?));
+            return Ok((
+                m.width,
+                m.height,
+                decode_bc(self.format, m.width, m.height, &m.data)?,
+            ));
         }
         Err(format!("tex: unsupported pixel format {:?}", self.format))
     }
@@ -332,7 +360,11 @@ fn rgb565(c: u16) -> [u8; 3] {
     let r = ((c >> 11) & 31) as u32;
     let g = ((c >> 5) & 63) as u32;
     let b = (c & 31) as u32;
-    [((r * 527 + 23) >> 6) as u8, ((g * 259 + 33) >> 6) as u8, ((b * 527 + 23) >> 6) as u8]
+    [
+        ((r * 527 + 23) >> 6) as u8,
+        ((g * 259 + 33) >> 6) as u8,
+        ((b * 527 + 23) >> 6) as u8,
+    ]
 }
 
 fn bc1_colors(block: &[u8], force4: bool) -> [[u8; 4]; 4] {
@@ -344,14 +376,29 @@ fn bc1_colors(block: &[u8], force4: bool) -> [[u8; 4]; 4] {
         [
             [a[0], a[1], a[2], 255],
             [b[0], b[1], b[2], 255],
-            [mix(a[0], b[0], 2, 1, 3), mix(a[1], b[1], 2, 1, 3), mix(a[2], b[2], 2, 1, 3), 255],
-            [mix(a[0], b[0], 1, 2, 3), mix(a[1], b[1], 1, 2, 3), mix(a[2], b[2], 1, 2, 3), 255],
+            [
+                mix(a[0], b[0], 2, 1, 3),
+                mix(a[1], b[1], 2, 1, 3),
+                mix(a[2], b[2], 2, 1, 3),
+                255,
+            ],
+            [
+                mix(a[0], b[0], 1, 2, 3),
+                mix(a[1], b[1], 1, 2, 3),
+                mix(a[2], b[2], 1, 2, 3),
+                255,
+            ],
         ]
     } else {
         [
             [a[0], a[1], a[2], 255],
             [b[0], b[1], b[2], 255],
-            [mix(a[0], b[0], 1, 1, 2), mix(a[1], b[1], 1, 1, 2), mix(a[2], b[2], 1, 1, 2), 255],
+            [
+                mix(a[0], b[0], 1, 1, 2),
+                mix(a[1], b[1], 1, 1, 2),
+                mix(a[2], b[2], 1, 1, 2),
+                255,
+            ],
             [0, 0, 0, 0],
         ]
     }
@@ -369,7 +416,11 @@ pub fn decode_bc(fmt: TexFormat, w: u32, h: u32, data: &[u8]) -> Result<Vec<u8>,
     for by in 0..bh {
         for bx in 0..bw {
             let blk = &data[(by * bw + bx) * bs..][..bs];
-            let (alpha_blk, color_blk) = if bs == 16 { (&blk[..8], &blk[8..]) } else { (&blk[..0], blk) };
+            let (alpha_blk, color_blk) = if bs == 16 {
+                (&blk[..8], &blk[8..])
+            } else {
+                (&blk[..0], blk)
+            };
             let colors = bc1_colors(color_blk, bs == 16);
             let idx = u32::from_le_bytes(color_blk[4..8].try_into().unwrap());
             let mut alphas = [255u8; 16];
@@ -435,7 +486,15 @@ pub fn build(t: &Tex, lz4: bool) -> Vec<u8> {
         TexFormat::R8 => 9,
         TexFormat::Unknown(v) => v,
     };
-    for v in [f, t.flags, t.tex_width as i32, t.tex_height as i32, t.image_width as i32, t.image_height as i32, 0] {
+    for v in [
+        f,
+        t.flags,
+        t.tex_width as i32,
+        t.tex_height as i32,
+        t.image_width as i32,
+        t.image_height as i32,
+        0,
+    ] {
         i(&mut o, v);
     }
     o.extend_from_slice(format!("TEXB000{}\0", t.container_version).as_bytes());
@@ -452,7 +511,11 @@ pub fn build(t: &Tex, lz4: bool) -> Vec<u8> {
             i(&mut o, m.width as i32);
             i(&mut o, m.height as i32);
             if t.container_version >= 2 {
-                let payload = if lz4 { lz4_flex::block::compress(&m.data) } else { m.data.clone() };
+                let payload = if lz4 {
+                    lz4_flex::block::compress(&m.data)
+                } else {
+                    m.data.clone()
+                };
                 i(&mut o, lz4 as i32);
                 i(&mut o, m.data.len() as i32);
                 i(&mut o, payload.len() as i32);
@@ -473,7 +536,15 @@ pub fn build(t: &Tex, lz4: bool) -> Vec<u8> {
         }
         for fr in &t.frames {
             i(&mut o, fr.image as i32);
-            for v in [fr.frametime, fr.x, fr.y, fr.width, fr.width_y, fr.height_x, fr.height] {
+            for v in [
+                fr.frametime,
+                fr.x,
+                fr.y,
+                fr.width,
+                fr.width_y,
+                fr.height_x,
+                fr.height,
+            ] {
                 o.extend_from_slice(&v.to_le_bytes());
             }
         }
@@ -496,7 +567,11 @@ mod tests {
             container_version: v,
             image_format: -1,
             is_mp4: false,
-            images: vec![vec![Mip { width: w, height: h, data }]],
+            images: vec![vec![Mip {
+                width: w,
+                height: h,
+                data,
+            }]],
             frames: vec![],
             sprite_size: None,
         }
@@ -530,9 +605,15 @@ mod tests {
     #[test]
     fn r8_and_rg88_expand() {
         let t = base(TexFormat::R8, 2, vec![10, 20, 30, 40], 2, 2);
-        assert_eq!(parse(&build(&t, false)).unwrap().decode_rgba().unwrap().2[..8], [10, 10, 10, 255, 20, 20, 20, 255]);
+        assert_eq!(
+            parse(&build(&t, false)).unwrap().decode_rgba().unwrap().2[..8],
+            [10, 10, 10, 255, 20, 20, 20, 255]
+        );
         let t = base(TexFormat::Rg88, 2, vec![50, 128, 60, 0, 1, 2, 3, 4], 2, 2);
-        assert_eq!(parse(&build(&t, false)).unwrap().decode_rgba().unwrap().2[..8], [50, 50, 50, 128, 60, 60, 60, 0]);
+        assert_eq!(
+            parse(&build(&t, false)).unwrap().decode_rgba().unwrap().2[..8],
+            [50, 50, 50, 128, 60, 60, 60, 0]
+        );
     }
 
     #[test]
@@ -548,18 +629,33 @@ mod tests {
     #[test]
     fn dxt5_alpha_block() {
         // alpha0=255 alpha1=0, all alpha indices 1 -> alpha 0; color all white.
-        let mut blk = vec![255u8, 0, 0b0100_1001, 0b1001_0010, 0b0010_0100, 0b0100_1001, 0b1001_0010, 0b0010_0100];
+        let mut blk = vec![
+            255u8,
+            0,
+            0b0100_1001,
+            0b1001_0010,
+            0b0010_0100,
+            0b0100_1001,
+            0b1001_0010,
+            0b0010_0100,
+        ];
         blk.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0]);
         let t = base(TexFormat::Dxt5, 3, blk, 4, 4);
         let rgba = parse(&build(&t, false)).unwrap().decode_rgba().unwrap().2;
-        assert!(rgba.chunks_exact(4).all(|p| p == [255, 255, 255, 0]), "{:?}", &rgba[..8]);
+        assert!(
+            rgba.chunks_exact(4).all(|p| p == [255, 255, 255, 0]),
+            "{:?}",
+            &rgba[..8]
+        );
     }
 
     #[test]
     fn embedded_png() {
         let mut png = Vec::new();
         let img = image::RgbaImage::from_pixel(3, 2, image::Rgba([1, 2, 3, 4]));
-        image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
         let mut t = base(TexFormat::Rgba8888, 3, png, 4, 4);
         t.image_format = 13; // FIF_PNG
         t.images[0][0].width = 3;
@@ -577,8 +673,26 @@ mod tests {
         t.flags |= FLAG_SPRITESHEET;
         t.sprite_size = Some((1, 1));
         t.frames = vec![
-            SpriteFrame { image: 0, frametime: 0.1, x: 0.0, y: 0.0, width: 1.0, width_y: 0.0, height_x: 0.0, height: 1.0 },
-            SpriteFrame { image: 0, frametime: 0.1, x: 1.0, y: 0.0, width: 1.0, width_y: 0.0, height_x: 0.0, height: 1.0 },
+            SpriteFrame {
+                image: 0,
+                frametime: 0.1,
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                width_y: 0.0,
+                height_x: 0.0,
+                height: 1.0,
+            },
+            SpriteFrame {
+                image: 0,
+                frametime: 0.1,
+                x: 1.0,
+                y: 0.0,
+                width: 1.0,
+                width_y: 0.0,
+                height_x: 0.0,
+                height: 1.0,
+            },
         ];
         assert_eq!(parse(&build(&t, false)).unwrap(), t);
     }
@@ -586,7 +700,9 @@ mod tests {
     #[test]
     fn rejects_bad_input() {
         assert!(parse(b"").is_err());
-        assert!(parse(b"TEXV0004\0").unwrap_err().contains("unsupported container"));
+        assert!(parse(b"TEXV0004\0")
+            .unwrap_err()
+            .contains("unsupported container"));
         let t = base(TexFormat::Rgba8888, 2, vec![0; 64], 4, 4);
         let b = build(&t, false);
         assert!(parse(&b[..b.len() - 5]).unwrap_err().contains("truncated"));
@@ -606,7 +722,10 @@ mod tests {
         ))
         .unwrap();
         let t = parse(&pkg.read("materials/bg.tex").unwrap()).unwrap();
-        assert_eq!((t.tex_width, t.tex_height, t.image_width, t.image_height), (4096, 4096, 3840, 2160));
+        assert_eq!(
+            (t.tex_width, t.tex_height, t.image_width, t.image_height),
+            (4096, 4096, 3840, 2160)
+        );
         assert_eq!(t.format, TexFormat::Rgba8888);
         assert_eq!(t.images[0].len(), 11);
         assert_eq!(t.images[0][0].data.len(), 4096 * 4096 * 4);

@@ -11,7 +11,9 @@ pub fn parse_libraryfolders(vdf: &str) -> Vec<PathBuf> {
     for line in vdf.lines() {
         let t = line.trim();
         // "path"		"D:\\Steam Library"
-        let Some(rest) = t.strip_prefix("\"path\"") else { continue };
+        let Some(rest) = t.strip_prefix("\"path\"") else {
+            continue;
+        };
         let rest = rest.trim();
         if let Some(v) = rest.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
             out.push(PathBuf::from(v.replace("\\\\", "\\")));
@@ -40,7 +42,9 @@ fn steam_root_from_registry() -> Option<PathBuf> {
         return None;
     }
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    Some(PathBuf::from(String::from_utf16_lossy(&buf[..n]).replace('/', "\\")))
+    Some(PathBuf::from(
+        String::from_utf16_lossy(&buf[..n]).replace('/', "\\"),
+    ))
 }
 
 /// All Steam library roots (deduplicated, existing only).
@@ -61,13 +65,25 @@ pub fn steam_libraries() -> Vec<PathBuf> {
     roots
         .into_iter()
         .filter(|p| p.is_dir())
-        .filter(|p| seen.insert(p.to_string_lossy().to_ascii_lowercase().trim_end_matches('\\').to_string()))
+        .filter(|p| {
+            seen.insert(
+                p.to_string_lossy()
+                    .to_ascii_lowercase()
+                    .trim_end_matches('\\')
+                    .to_string(),
+            )
+        })
         .collect()
 }
 
 pub fn workshop_dirs(libs: &[PathBuf]) -> Vec<PathBuf> {
     libs.iter()
-        .map(|l| l.join("steamapps").join("workshop").join("content").join(WE_APP_ID))
+        .map(|l| {
+            l.join("steamapps")
+                .join("workshop")
+                .join("content")
+                .join(WE_APP_ID)
+        })
         .filter(|p| p.is_dir())
         .collect()
 }
@@ -116,7 +132,11 @@ pub fn discover(cfg: &crate::config::Config) -> Discovery {
         }
     }
     let installs = we_installs(&libs);
-    let we_install = cfg.we_install.clone().filter(|p| p.join("assets").is_dir()).or_else(|| installs.first().cloned());
+    let we_install = cfg
+        .we_install
+        .clone()
+        .filter(|p| p.join("assets").is_dir())
+        .or_else(|| installs.first().cloned());
     let mut we_project_dirs = Vec::new();
     if let Some(i) = &we_install {
         for sub in ["myprojects", "defaultprojects"] {
@@ -126,14 +146,25 @@ pub fn discover(cfg: &crate::config::Config) -> Discovery {
             }
         }
     }
-    let mut local_dirs: Vec<PathBuf> = cfg.presets_dirs.iter().filter(|p| p.is_dir()).cloned().collect();
+    let mut local_dirs: Vec<PathBuf> = cfg
+        .presets_dirs
+        .iter()
+        .filter(|p| p.is_dir())
+        .cloned()
+        .collect();
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let p = Path::new(&appdata).join("LiteWall").join("presets");
         if p.is_dir() && !local_dirs.contains(&p) {
             local_dirs.push(p);
         }
     }
-    Discovery { libraries: libs, workshop_dirs: ws, we_install, we_project_dirs, local_dirs }
+    Discovery {
+        libraries: libs,
+        workshop_dirs: ws,
+        we_install,
+        we_project_dirs,
+        local_dirs,
+    }
 }
 
 #[cfg(test)]
@@ -158,6 +189,12 @@ mod tests {
 	}
 }"#;
         let v = parse_libraryfolders(vdf);
-        assert_eq!(v, vec![PathBuf::from(r"C:\Program Files (x86)\Steam"), PathBuf::from(r"D:\Steam Library")]);
+        assert_eq!(
+            v,
+            vec![
+                PathBuf::from(r"C:\Program Files (x86)\Steam"),
+                PathBuf::from(r"D:\Steam Library")
+            ]
+        );
     }
 }

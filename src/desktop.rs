@@ -46,24 +46,53 @@ unsafe extern "system" fn find_defview_host(h: HWND, lp: LPARAM) -> BOOL {
 
 pub fn find_parent() -> Result<DesktopParent, String> {
     unsafe {
-        let progman = FindWindowW(w!("Progman"), PCWSTR::null()).map_err(|e| format!("Progman not found (is Explorer running?): {e}"))?;
+        let progman = FindWindowW(w!("Progman"), PCWSTR::null())
+            .map_err(|e| format!("Progman not found (is Explorer running?): {e}"))?;
         let mut res = 0usize;
         // Ask Explorer to spawn the wallpaper WorkerW (both known wParam variants).
-        let _ = SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(0x1), SMTO_NORMAL, 1000, Some(&mut res));
-        let _ = SendMessageTimeoutW(progman, 0x052C, WPARAM(0), LPARAM(0), SMTO_NORMAL, 1000, Some(&mut res));
+        let _ = SendMessageTimeoutW(
+            progman,
+            0x052C,
+            WPARAM(0xD),
+            LPARAM(0x1),
+            SMTO_NORMAL,
+            1000,
+            Some(&mut res),
+        );
+        let _ = SendMessageTimeoutW(
+            progman,
+            0x052C,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_NORMAL,
+            1000,
+            Some(&mut res),
+        );
 
         if let Ok(ww) = FindWindowExW(Some(progman), None, w!("WorkerW"), PCWSTR::null()) {
             if !ww.is_invalid() {
-                return Ok(DesktopParent { hwnd: ww, layout: Layout::ProgmanChild });
+                return Ok(DesktopParent {
+                    hwnd: ww,
+                    layout: Layout::ProgmanChild,
+                });
             }
         }
         let mut ww = HWND::default();
-        let _ = EnumWindows(Some(find_defview_host), LPARAM(&mut ww as *mut HWND as isize));
+        let _ = EnumWindows(
+            Some(find_defview_host),
+            LPARAM(&mut ww as *mut HWND as isize),
+        );
         if !ww.is_invalid() {
-            return Ok(DesktopParent { hwnd: ww, layout: Layout::TopLevel });
+            return Ok(DesktopParent {
+                hwnd: ww,
+                layout: Layout::TopLevel,
+            });
         }
         crate::warn!("WorkerW not found; falling back to Progman");
-        Ok(DesktopParent { hwnd: progman, layout: Layout::ProgmanFallback })
+        Ok(DesktopParent {
+            hwnd: progman,
+            layout: Layout::ProgmanFallback,
+        })
     }
 }
 
@@ -107,7 +136,16 @@ pub fn register_class() -> Result<(), String> {
 pub fn create_surface(parent: &DesktopParent, screen: Rect) -> Result<HWND, String> {
     unsafe {
         let hinst = GetModuleHandleW(None).map_err(|e| e.to_string())?;
-        let mut pts = [POINT { x: screen.left, y: screen.top }, POINT { x: screen.right, y: screen.bottom }];
+        let mut pts = [
+            POINT {
+                x: screen.left,
+                y: screen.top,
+            },
+            POINT {
+                x: screen.right,
+                y: screen.bottom,
+            },
+        ];
         MapWindowPoints(None, Some(parent.hwnd), &mut pts);
         let (x, y) = (pts[0].x, pts[0].y);
         let hwnd = CreateWindowExW(
@@ -126,7 +164,15 @@ pub fn create_surface(parent: &DesktopParent, screen: Rect) -> Result<HWND, Stri
         )
         .map_err(|e| format!("CreateWindowExW(surface): {e}"))?;
         // Above any sibling wallpaper windows (e.g. another wallpaper app), still below icons.
-        let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
         Ok(hwnd)
     }
 }
@@ -140,6 +186,11 @@ pub fn destroy_surface(h: HWND) {
 /// Ask Explorer to repaint the plain wallpaper after our windows are gone.
 pub fn refresh_desktop(parent: HWND) {
     unsafe {
-        let _ = RedrawWindow(Some(parent), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        let _ = RedrawWindow(
+            Some(parent),
+            None,
+            None,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+        );
     }
 }

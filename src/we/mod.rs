@@ -18,23 +18,37 @@ use project::{Preset, PresetType, Source, Support};
 use std::path::{Path, PathBuf};
 
 /// Resolve `workshop:<id>` or a folder path to a preset.
-pub fn resolve(cfg: &crate::config::Config, spec: &str) -> Result<(Preset, steam::Discovery), String> {
+pub fn resolve(
+    cfg: &crate::config::Config,
+    spec: &str,
+) -> Result<(Preset, steam::Discovery), String> {
     let d = steam::discover(cfg);
     let s = spec.trim().trim_matches('"');
     let dir: PathBuf = if let Some(id) = s.strip_prefix("workshop:") {
         let id = id.trim();
         let mut found = None;
-        for w in d.workshop_dirs.iter().chain(d.we_project_dirs.iter()).chain(d.local_dirs.iter()) {
+        for w in d
+            .workshop_dirs
+            .iter()
+            .chain(d.we_project_dirs.iter())
+            .chain(d.local_dirs.iter())
+        {
             if w.join(id).join("project.json").is_file() {
                 found = Some(w.join(id));
                 break;
             }
         }
-        found.ok_or_else(|| format!("workshop item {id} not found in {} workshop folder(s)", d.workshop_dirs.len()))?
+        found.ok_or_else(|| {
+            format!(
+                "workshop item {id} not found in {} workshop folder(s)",
+                d.workshop_dirs.len()
+            )
+        })?
     } else {
         PathBuf::from(s)
     };
-    let bytes = std::fs::read(dir.join("project.json")).map_err(|e| format!("{}: no project.json ({e})", dir.display()))?;
+    let bytes = std::fs::read(dir.join("project.json"))
+        .map_err(|e| format!("{}: no project.json ({e})", dir.display()))?;
     let p = project::parse_project(&dir, &bytes, Source::Local)?;
     Ok((p, d))
 }
@@ -45,7 +59,13 @@ pub fn load_preset(ctx: &LoadCtx, spec: &str) -> Result<Box<dyn Content>, String
 
 fn load_preset_depth(ctx: &LoadCtx, spec: &str, depth: u32) -> Result<Box<dyn Content>, String> {
     let (p, d) = resolve(ctx.cfg, spec)?;
-    crate::info!("preset {} '{}' type={} dir={}", p.id, p.title, p.kind.as_str(), p.dir.display());
+    crate::info!(
+        "preset {} '{}' type={} dir={}",
+        p.id,
+        p.title,
+        p.kind.as_str(),
+        p.dir.display()
+    );
     match &p.kind {
         PresetType::Video => {
             let f = p.entry_path().ok_or("video preset without a file")?;
@@ -69,11 +89,20 @@ fn load_preset_depth(ctx: &LoadCtx, spec: &str, depth: u32) -> Result<Box<dyn Co
     }
 }
 
-pub fn load_scene(ctx: &LoadCtx, p: &Preset, assets: Option<&Path>) -> Result<render::SceneContent, String> {
+pub fn load_scene(
+    ctx: &LoadCtx,
+    p: &Preset,
+    assets: Option<&Path>,
+) -> Result<render::SceneContent, String> {
     let file = p.file.clone().unwrap_or_else(|| "scene.json".into());
     // The package is named after the entry file: scene.json -> scene.pkg, gifscene.json -> gifscene.pkg.
-    let stem = Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "scene".into());
-    let pkg_path = [p.dir.join(format!("{stem}.pkg")), p.dir.join("scene.pkg")].into_iter().find(|p| p.is_file());
+    let stem = Path::new(&file)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "scene".into());
+    let pkg_path = [p.dir.join(format!("{stem}.pkg")), p.dir.join("scene.pkg")]
+        .into_iter()
+        .find(|p| p.is_file());
     let pkg = match pkg_path {
         Some(pp) => Some(pkg::Pkg::open(&pp)?),
         None => None,
@@ -87,14 +116,28 @@ pub fn load_scene(ctx: &LoadCtx, p: &Preset, assets: Option<&Path>) -> Result<re
     let props = std::fs::read(p.dir.join("project.json"))
         .ok()
         .and_then(|b| project::parse_json_lenient(&b).ok())
-        .and_then(|v| v.get("general").and_then(|g| g.get("properties")).and_then(|x| x.as_object()).cloned())
+        .and_then(|v| {
+            v.get("general")
+                .and_then(|g| g.get("properties"))
+                .and_then(|x| x.as_object())
+                .cloned()
+        })
         .unwrap_or_default();
     scene::resolve_user_properties(&mut scene_json, &props);
     // 3D scenes (WE's stock .mdl model projects) need a real 3D renderer; drawing only their
     // particles/backdrops gives a frame that looks nothing like the original, so refuse cleanly.
-    let is_3d = scene_json.get("objects").and_then(|o| o.as_array()).is_some_and(|objs| {
-        objs.iter().any(|o| ["model", "image"].iter().any(|k| o.get(*k).and_then(|v| v.as_str()).is_some_and(|s| s.ends_with(".mdl"))))
-    });
+    let is_3d = scene_json
+        .get("objects")
+        .and_then(|o| o.as_array())
+        .is_some_and(|objs| {
+            objs.iter().any(|o| {
+                ["model", "image"].iter().any(|k| {
+                    o.get(*k)
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|s| s.ends_with(".mdl"))
+                })
+            })
+        });
     if is_3d {
         return Err("3D scene (.mdl models) is not supported".into());
     }
@@ -102,14 +145,21 @@ pub fn load_scene(ctx: &LoadCtx, p: &Preset, assets: Option<&Path>) -> Result<re
     desc.user_props = props;
     // Debug aid: LITEWALL_HIDE_LAYERS=12,34 hides scene objects by id.
     if let Ok(hide) = std::env::var("LITEWALL_HIDE_LAYERS") {
-        let ids: Vec<i64> = hide.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        let ids: Vec<i64> = hide
+            .split(',')
+            .filter_map(|x| x.trim().parse().ok())
+            .collect();
         for l in &mut desc.layers {
             if ids.contains(&l.id) {
                 l.visible = false;
             }
         }
     }
-    let fps = if ctx.cfg.fps_cap > 0 { ctx.cfg.fps_cap } else { 30 };
+    let fps = if ctx.cfg.fps_cap > 0 {
+        ctx.cfg.fps_cap
+    } else {
+        30
+    };
     render::SceneContent::load(ctx.gfx, &p.title, desc, vfs, fps)
 }
 
@@ -117,7 +167,11 @@ pub fn cli_presets(ty: Option<&str>, json_out: bool) -> Result<i32, String> {
     let cfg = crate::config::Config::load();
     let d = steam::discover(&cfg);
     let idx = project::Index::build(&d);
-    let filtered: Vec<&Preset> = idx.presets.iter().filter(|p| ty.is_none_or(|t| p.kind.as_str().eq_ignore_ascii_case(t))).collect();
+    let filtered: Vec<&Preset> = idx
+        .presets
+        .iter()
+        .filter(|p| ty.is_none_or(|t| p.kind.as_str().eq_ignore_ascii_case(t)))
+        .collect();
     if json_out {
         let v: Vec<serde_json::Value> = filtered
             .iter()
@@ -134,8 +188,20 @@ pub fn cli_presets(ty: Option<&str>, json_out: bool) -> Result<i32, String> {
         })).unwrap());
         return Ok(0);
     }
-    println!("Workshop folders: {}", d.workshop_dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
-    println!("Wallpaper Engine assets: {}", d.assets_dir().map(|p| p.display().to_string()).unwrap_or_else(|| "not found".into()));
+    println!(
+        "Workshop folders: {}",
+        d.workshop_dirs
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "Wallpaper Engine assets: {}",
+        d.assets_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "not found".into())
+    );
     let mut counts = std::collections::BTreeMap::new();
     for p in &filtered {
         *counts.entry(p.kind.as_str().to_string()).or_insert(0) += 1;
@@ -147,7 +213,12 @@ pub fn cli_presets(ty: Option<&str>, json_out: bool) -> Result<i32, String> {
         let title: String = p.title.chars().take(60).collect();
         println!("{mark}{:<11} {:<12} {}", p.id, p.kind.as_str(), title);
     }
-    println!("{} presets {:?}; {} unreadable. Use: litewall set <monitor> workshop:<id>", filtered.len(), counts, idx.errors.len());
+    println!(
+        "{} presets {:?}; {} unreadable. Use: litewall set <monitor> workshop:<id>",
+        filtered.len(),
+        counts,
+        idx.errors.len()
+    );
     println!("legend: '~' partial support, 'x' unsupported (web needs a browser; application never launched)");
     Ok(0)
 }

@@ -12,10 +12,17 @@ pub fn init() {
         let _ = std::fs::create_dir_all(d);
     }
     // Keep the log bounded: rotate at 2 MB.
-    if std::fs::metadata(&p).map(|m| m.len() > 2 << 20).unwrap_or(false) {
+    if std::fs::metadata(&p)
+        .map(|m| m.len() > 2 << 20)
+        .unwrap_or(false)
+    {
         let _ = std::fs::rename(&p, p.with_extension("log.old"));
     }
-    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+    if let Ok(f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&p)
+    {
         *LOG.lock().unwrap() = Some(f);
     }
 }
@@ -25,7 +32,13 @@ fn stamp() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let s = d.as_secs();
-    format!("{:02}:{:02}:{:02}.{:03}", (s / 3600) % 24, (s / 60) % 60, s % 60, d.subsec_millis())
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        (s / 3600) % 24,
+        (s / 60) % 60,
+        s % 60,
+        d.subsec_millis()
+    )
 }
 
 pub fn write(level: &str, msg: &str) {

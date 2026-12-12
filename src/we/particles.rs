@@ -115,25 +115,75 @@ pub struct Osc {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
-    Movement { gravity: V3, drag: f32 },
-    AngularMovement { force: V3, drag: f32 },
-    AlphaFade { fade_in: f32, fade_out: f32 },
-    AlphaChange { t0: f32, t1: f32, v0: f32, v1: f32 },
-    SizeChange { t0: f32, t1: f32, v0: f32, v1: f32 },
-    ColorChange { t0: f32, t1: f32, v0: V3, v1: V3 },
+    Movement {
+        gravity: V3,
+        drag: f32,
+    },
+    AngularMovement {
+        force: V3,
+        drag: f32,
+    },
+    AlphaFade {
+        fade_in: f32,
+        fade_out: f32,
+    },
+    AlphaChange {
+        t0: f32,
+        t1: f32,
+        v0: f32,
+        v1: f32,
+    },
+    SizeChange {
+        t0: f32,
+        t1: f32,
+        v0: f32,
+        v1: f32,
+    },
+    ColorChange {
+        t0: f32,
+        t1: f32,
+        v0: V3,
+        v1: V3,
+    },
     OscAlpha(Osc),
     OscSize(Osc),
-    OscPosition { osc: Osc, mask: V3 },
-    Turbulence { smin: f32, smax: f32, scale: f32, timescale: f32, mask: V3 },
-    Vortex { cp: usize, axis: V3, offset: V3, dinner: f32, douter: f32, sinner: f32, souter: f32 },
-    Attract { cp: usize, origin: V3, scale: f32, threshold: f32 },
+    OscPosition {
+        osc: Osc,
+        mask: V3,
+    },
+    Turbulence {
+        smin: f32,
+        smax: f32,
+        scale: f32,
+        timescale: f32,
+        mask: V3,
+    },
+    Vortex {
+        cp: usize,
+        axis: V3,
+        offset: V3,
+        dinner: f32,
+        douter: f32,
+        sinner: f32,
+        souter: f32,
+    },
+    Attract {
+        cp: usize,
+        origin: V3,
+        scale: f32,
+        threshold: f32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Renderer {
     Sprite,
     /// Sprite stretched along velocity: length = |v| * length, clamped to [min, max].
-    Trail { length: f32, min: f32, max: f32 },
+    Trail {
+        length: f32,
+        min: f32,
+        max: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -203,15 +253,30 @@ fn osc(o: &Value, fd: (f32, f32), sd: (f32, f32)) -> Osc {
     }
 }
 
-pub fn parse_system(v: &Value, load: &dyn Fn(&str) -> Option<Value>, depth: u32) -> Result<SystemDesc, String> {
-    let arr = |k: &str| v.get(k).and_then(|a| a.as_array()).cloned().unwrap_or_default();
+pub fn parse_system(
+    v: &Value,
+    load: &dyn Fn(&str) -> Option<Value>,
+    depth: u32,
+) -> Result<SystemDesc, String> {
+    let arr = |k: &str| {
+        v.get(k)
+            .and_then(|a| a.as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
     let mut unsupported = Vec::new();
     let mut emitters = Vec::new();
     for e in arr("emitter") {
         let name = e.get("name").and_then(|n| n.as_str()).unwrap_or("");
         let kind = match name {
-            "sphererandom" => EmitterKind::Sphere { dmin: f(&e, "distancemin", 0.0), dmax: f(&e, "distancemax", 256.0) },
-            "boxrandom" => EmitterKind::Box { dmin: v3(&e, "distancemin", [0.0; 3]), dmax: v3(&e, "distancemax", [256.0, 256.0, 0.0]) },
+            "sphererandom" => EmitterKind::Sphere {
+                dmin: f(&e, "distancemin", 0.0),
+                dmax: f(&e, "distancemax", 256.0),
+            },
+            "boxrandom" => EmitterKind::Box {
+                dmin: v3(&e, "distancemin", [0.0; 3]),
+                dmax: v3(&e, "distancemax", [256.0, 256.0, 0.0]),
+            },
             o => {
                 unsupported.push(format!("emitter {o}"));
                 continue;
@@ -224,7 +289,11 @@ pub fn parse_system(v: &Value, load: &dyn Fn(&str) -> Option<Value>, depth: u32)
             speed: (f(&e, "speedmin", 0.0), f(&e, "speedmax", 0.0)),
             // Audio-driven emitters (`audioprocessingmode` != 0) only fire on loud audio. LiteWall has
             // no audio capture yet, which is what WE shows with silence: nothing.
-            rate: if f(&e, "audioprocessingmode", 0.0) != 0.0 { 0.0 } else { f(&e, "rate", 5.0).max(0.0) },
+            rate: if f(&e, "audioprocessingmode", 0.0) != 0.0 {
+                0.0
+            } else {
+                f(&e, "rate", 5.0).max(0.0)
+            },
             duration: f(&e, "duration", 0.0).max(0.0),
         });
     }
@@ -232,17 +301,44 @@ pub fn parse_system(v: &Value, load: &dyn Fn(&str) -> Option<Value>, depth: u32)
     for i in arr("initializer") {
         let name = i.get("name").and_then(|n| n.as_str()).unwrap_or("");
         let init = match name {
-            "lifetimerandom" => Init::Lifetime { min: f(&i, "min", 1.0), max: f(&i, "max", 1.0), exp: f(&i, "exponent", 1.0) },
-            "sizerandom" => Init::Size { min: f(&i, "min", 0.0), max: f(&i, "max", 20.0), exp: f(&i, "exponent", 1.0) },
-            "colorrandom" => Init::Color { min: v3(&i, "min", [0.0; 3]), max: v3(&i, "max", [255.0; 3]) },
-            "alpharandom" => Init::Alpha { min: f(&i, "min", 0.05), max: f(&i, "max", 1.0) },
-            "velocityrandom" => Init::Velocity { min: v3(&i, "min", [-32.0, -32.0, 0.0]), max: v3(&i, "max", [32.0, 32.0, 0.0]), exp: f(&i, "exponent", 1.0) },
+            "lifetimerandom" => Init::Lifetime {
+                min: f(&i, "min", 1.0),
+                max: f(&i, "max", 1.0),
+                exp: f(&i, "exponent", 1.0),
+            },
+            "sizerandom" => Init::Size {
+                min: f(&i, "min", 0.0),
+                max: f(&i, "max", 20.0),
+                exp: f(&i, "exponent", 1.0),
+            },
+            "colorrandom" => Init::Color {
+                min: v3(&i, "min", [0.0; 3]),
+                max: v3(&i, "max", [255.0; 3]),
+            },
+            "alpharandom" => Init::Alpha {
+                min: f(&i, "min", 0.05),
+                max: f(&i, "max", 1.0),
+            },
+            "velocityrandom" => Init::Velocity {
+                min: v3(&i, "min", [-32.0, -32.0, 0.0]),
+                max: v3(&i, "max", [32.0, 32.0, 0.0]),
+                exp: f(&i, "exponent", 1.0),
+            },
             "rotationrandom" => {
-                let (a, b) = (v3(&i, "min", [0.0; 3]), v3(&i, "max", [0.0, 0.0, std::f32::consts::TAU]));
+                let (a, b) = (
+                    v3(&i, "min", [0.0; 3]),
+                    v3(&i, "max", [0.0, 0.0, std::f32::consts::TAU]),
+                );
                 Init::Rotation { min: a, max: b }
             }
-            "angularvelocityrandom" => Init::AngularVelocity { min: v3(&i, "min", [0.0, 0.0, -5.0]), max: v3(&i, "max", [0.0, 0.0, 5.0]) },
-            "turbulentvelocityrandom" => Init::TurbulentVelocity { smin: f(&i, "speedmin", 100.0), smax: f(&i, "speedmax", 250.0) },
+            "angularvelocityrandom" => Init::AngularVelocity {
+                min: v3(&i, "min", [0.0, 0.0, -5.0]),
+                max: v3(&i, "max", [0.0, 0.0, 5.0]),
+            },
+            "turbulentvelocityrandom" => Init::TurbulentVelocity {
+                smin: f(&i, "speedmin", 100.0),
+                smax: f(&i, "speedmax", 250.0),
+            },
             o => {
                 unsupported.push(format!("initializer {o}"));
                 continue;
@@ -254,15 +350,42 @@ pub fn parse_system(v: &Value, load: &dyn Fn(&str) -> Option<Value>, depth: u32)
     for o in arr("operator") {
         let name = o.get("name").and_then(|n| n.as_str()).unwrap_or("");
         let op = match name {
-            "movement" => Op::Movement { gravity: v3(&o, "gravity", [0.0; 3]), drag: f(&o, "drag", 0.0) },
-            "angularmovement" => Op::AngularMovement { force: v3(&o, "force", [0.0; 3]), drag: f(&o, "drag", 0.0) },
-            "alphafade" => Op::AlphaFade { fade_in: f(&o, "fadeintime", 0.5), fade_out: f(&o, "fadeouttime", 0.5) },
-            "alphachange" => Op::AlphaChange { t0: f(&o, "starttime", 0.0), t1: f(&o, "endtime", 1.0), v0: f(&o, "startvalue", 1.0), v1: f(&o, "endvalue", 0.0) },
-            "sizechange" => Op::SizeChange { t0: f(&o, "starttime", 0.0), t1: f(&o, "endtime", 1.0), v0: f(&o, "startvalue", 1.0), v1: f(&o, "endvalue", 0.0) },
-            "colorchange" => Op::ColorChange { t0: f(&o, "starttime", 0.0), t1: f(&o, "endtime", 1.0), v0: v3(&o, "startvalue", [1.0; 3]), v1: v3(&o, "endvalue", [1.0; 3]) },
+            "movement" => Op::Movement {
+                gravity: v3(&o, "gravity", [0.0; 3]),
+                drag: f(&o, "drag", 0.0),
+            },
+            "angularmovement" => Op::AngularMovement {
+                force: v3(&o, "force", [0.0; 3]),
+                drag: f(&o, "drag", 0.0),
+            },
+            "alphafade" => Op::AlphaFade {
+                fade_in: f(&o, "fadeintime", 0.5),
+                fade_out: f(&o, "fadeouttime", 0.5),
+            },
+            "alphachange" => Op::AlphaChange {
+                t0: f(&o, "starttime", 0.0),
+                t1: f(&o, "endtime", 1.0),
+                v0: f(&o, "startvalue", 1.0),
+                v1: f(&o, "endvalue", 0.0),
+            },
+            "sizechange" => Op::SizeChange {
+                t0: f(&o, "starttime", 0.0),
+                t1: f(&o, "endtime", 1.0),
+                v0: f(&o, "startvalue", 1.0),
+                v1: f(&o, "endvalue", 0.0),
+            },
+            "colorchange" => Op::ColorChange {
+                t0: f(&o, "starttime", 0.0),
+                t1: f(&o, "endtime", 1.0),
+                v0: v3(&o, "startvalue", [1.0; 3]),
+                v1: v3(&o, "endvalue", [1.0; 3]),
+            },
             "oscillatealpha" => Op::OscAlpha(osc(&o, (0.0, 10.0), (0.0, 1.0))),
             "oscillatesize" => Op::OscSize(osc(&o, (0.0, 10.0), (0.8, 1.2))),
-            "oscillateposition" => Op::OscPosition { osc: osc(&o, (0.0, 5.0), (0.0, 1.0)), mask: v3(&o, "mask", [1.0, 1.0, 0.0]) },
+            "oscillateposition" => Op::OscPosition {
+                osc: osc(&o, (0.0, 5.0), (0.0, 1.0)),
+                mask: v3(&o, "mask", [1.0, 1.0, 0.0]),
+            },
             "turbulence" => Op::Turbulence {
                 smin: f(&o, "speedmin", 500.0),
                 smax: f(&o, "speedmax", 1000.0),
@@ -323,7 +446,9 @@ pub fn parse_system(v: &Value, load: &dyn Fn(&str) -> Option<Value>, depth: u32)
     let mut children = Vec::new();
     if depth < MAX_CHILD_DEPTH {
         for c in arr("children") {
-            let Some(name) = c.get("name").and_then(|n| n.as_str()) else { continue };
+            let Some(name) = c.get("name").and_then(|n| n.as_str()) else {
+                continue;
+            };
             let kind = match c.get("type").and_then(|t| t.as_str()).unwrap_or("static") {
                 "eventfollow" => ChildKind::EventFollow,
                 "eventspawn" => ChildKind::EventSpawn,
@@ -376,7 +501,15 @@ pub struct Overrides {
 
 impl Default for Overrides {
     fn default() -> Self {
-        Overrides { rate: 1.0, count: 1.0, size: 1.0, speed: 1.0, alpha: 1.0, lifetime: 1.0, color: [1.0; 3] }
+        Overrides {
+            rate: 1.0,
+            count: 1.0,
+            size: 1.0,
+            speed: 1.0,
+            alpha: 1.0,
+            lifetime: 1.0,
+            color: [1.0; 3],
+        }
     }
 }
 
@@ -397,7 +530,11 @@ impl Overrides {
         } else if m.contains_key("color") {
             let c = v3(&v, "color", [255.0; 3]);
             // "color" is 0..255 unless all components are already <= 1.
-            o.color = if c.iter().all(|x| *x <= 1.0) { c } else { [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0] };
+            o.color = if c.iter().all(|x| *x <= 1.0) {
+                c
+            } else {
+                [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0]
+            };
         }
         let b = f(&v, "brightness", 1.0);
         o.color = [o.color[0] * b, o.color[1] * b, o.color[2] * b];
@@ -453,7 +590,11 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 fn lerp3(a: V3, b: V3, t: f32) -> V3 {
-    [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+    [
+        lerp(a[0], b[0], t),
+        lerp(a[1], b[1], t),
+        lerp(a[2], b[2], t),
+    ]
 }
 /// Fraction of [t0, t1] passed at `x` (clamped).
 fn ramp(x: f32, t0: f32, t1: f32) -> f32 {
@@ -486,14 +627,34 @@ impl Sim {
                 if let Some(m) = c.maxcount {
                     d.maxcount = m.min(MAX_PER_SYSTEM);
                 }
-                (c.kind, c.origin, Sim::new(d, ov.clone(), seed.wrapping_add(1 + i as u64)))
+                (
+                    c.kind,
+                    c.origin,
+                    Sim::new(d, ov.clone(), seed.wrapping_add(1 + i as u64)),
+                )
             })
             .collect();
-        Sim { desc, ov, particles: Vec::with_capacity(max.min(1024)), accum, time: 0.0, rng: Rng::new(seed), max, children, spawned: vec![], died: vec![] }
+        Sim {
+            desc,
+            ov,
+            particles: Vec::with_capacity(max.min(1024)),
+            accum,
+            time: 0.0,
+            rng: Rng::new(seed),
+            max,
+            children,
+            spawned: vec![],
+            died: vec![],
+        }
     }
 
     pub fn total_count(&self) -> usize {
-        self.particles.len() + self.children.iter().map(|c| c.2.total_count()).sum::<usize>()
+        self.particles.len()
+            + self
+                .children
+                .iter()
+                .map(|c| c.2.total_count())
+                .sum::<usize>()
     }
 
     pub fn children(&self) -> impl Iterator<Item = &Sim> {
@@ -564,8 +725,12 @@ impl Sim {
         };
         for i in &self.desc.inits {
             match i {
-                Init::Lifetime { min, max, exp } => p.life = lerp(*min, *max, rng.f().powf(exp.max(0.01))),
-                Init::Size { min, max, exp } => p.size0 = lerp(*min, *max, rng.f().powf(exp.max(0.01))),
+                Init::Lifetime { min, max, exp } => {
+                    p.life = lerp(*min, *max, rng.f().powf(exp.max(0.01)))
+                }
+                Init::Size { min, max, exp } => {
+                    p.size0 = lerp(*min, *max, rng.f().powf(exp.max(0.01)))
+                }
                 Init::Color { min, max } => {
                     for k in 0..3 {
                         p.color0[k] = rng.range(min[k], max[k]) / 255.0;
@@ -599,7 +764,11 @@ impl Sim {
         p.life = (p.life * self.ov.lifetime).max(0.01);
         p.size0 *= self.ov.size;
         p.alpha0 = (p.alpha0 * self.ov.alpha).clamp(0.0, 1.0);
-        p.color0 = [p.color0[0] * self.ov.color[0], p.color0[1] * self.ov.color[1], p.color0[2] * self.ov.color[2]];
+        p.color0 = [
+            p.color0[0] * self.ov.color[0],
+            p.color0[1] * self.ov.color[1],
+            p.color0[2] * self.ov.color[2],
+        ];
         p.size = p.size0;
         p.color = p.color0;
         p.alpha = p.alpha0;
@@ -638,7 +807,11 @@ impl Sim {
             let n = self.accum[ei].floor();
             self.accum[ei] -= n;
             for _ in 0..(n as u32).min(10_000) {
-                let at = if follow.is_empty() { [0.0; 3] } else { follow[(self.rng.next_u32() as usize) % follow.len()] };
+                let at = if follow.is_empty() {
+                    [0.0; 3]
+                } else {
+                    follow[(self.rng.next_u32() as usize) % follow.len()]
+                };
                 self.spawn(at, Some(ei));
             }
         }
@@ -650,7 +823,12 @@ impl Sim {
             .ops
             .iter()
             .filter_map(|o| match o {
-                Op::Attract { cp, origin, scale, threshold } => Some((add(self.cp_pos(cps, *cp), *origin), *scale, *threshold)),
+                Op::Attract {
+                    cp,
+                    origin,
+                    scale,
+                    threshold,
+                } => Some((add(self.cp_pos(cps, *cp), *origin), *scale, *threshold)),
                 _ => None,
             })
             .collect();
@@ -659,7 +837,21 @@ impl Sim {
             .ops
             .iter()
             .filter_map(|o| match o {
-                Op::Vortex { cp, offset, dinner, douter, sinner, souter, .. } => Some((add(self.cp_pos(cps, *cp), *offset), *dinner, *douter, *sinner, *souter)),
+                Op::Vortex {
+                    cp,
+                    offset,
+                    dinner,
+                    douter,
+                    sinner,
+                    souter,
+                    ..
+                } => Some((
+                    add(self.cp_pos(cps, *cp), *offset),
+                    *dinner,
+                    *douter,
+                    *sinner,
+                    *souter,
+                )),
                 _ => None,
             })
             .collect();
@@ -693,11 +885,21 @@ impl Sim {
                         p.rot = add(p.rot, mul(p.angvel, dt));
                     }
                     Op::AlphaFade { fade_in, fade_out } => {
-                        let fi = if *fade_in > 0.0 { (lf / fade_in).min(1.0) } else { 1.0 };
-                        let fo = if *fade_out > 0.0 { ((1.0 - lf) / fade_out).min(1.0) } else { 1.0 };
+                        let fi = if *fade_in > 0.0 {
+                            (lf / fade_in).min(1.0)
+                        } else {
+                            1.0
+                        };
+                        let fo = if *fade_out > 0.0 {
+                            ((1.0 - lf) / fade_out).min(1.0)
+                        } else {
+                            1.0
+                        };
                         alpha *= fi.max(0.0) * fo.max(0.0);
                     }
-                    Op::AlphaChange { t0, t1, v0, v1 } => alpha *= lerp(*v0, *v1, ramp(lf, *t0, *t1)),
+                    Op::AlphaChange { t0, t1, v0, v1 } => {
+                        alpha *= lerp(*v0, *v1, ramp(lf, *t0, *t1))
+                    }
                     Op::SizeChange { t0, t1, v0, v1 } => size *= lerp(*v0, *v1, ramp(lf, *t0, *t1)),
                     Op::ColorChange { t0, t1, v0, v1 } => {
                         let c = lerp3(*v0, *v1, ramp(lf, *t0, *t1));
@@ -722,12 +924,29 @@ impl Sim {
                         // Different phase per axis so motion is not purely diagonal.
                         let c = (std::f32::consts::TAU * fr * p.age + ph * 1.7).cos() * sc;
                         let d = [s * mask[0], c * mask[1], s * mask[2]];
-                        p.pos = add(p.pos, [d[0] - p.osc_prev[0], d[1] - p.osc_prev[1], d[2] - p.osc_prev[2]]);
+                        p.pos = add(
+                            p.pos,
+                            [
+                                d[0] - p.osc_prev[0],
+                                d[1] - p.osc_prev[1],
+                                d[2] - p.osc_prev[2],
+                            ],
+                        );
                         p.osc_prev = d;
                     }
-                    Op::Turbulence { smin, smax, scale, timescale, mask } => {
+                    Op::Turbulence {
+                        smin,
+                        smax,
+                        scale,
+                        timescale,
+                        mask,
+                    } => {
                         let sp = lerp(*smin, *smax, hash01(p.seed, k * 3));
-                        let (nx, ny) = curl_noise(p.pos[0] * scale, p.pos[1] * scale, t * timescale + ai as f32);
+                        let (nx, ny) = curl_noise(
+                            p.pos[0] * scale,
+                            p.pos[1] * scale,
+                            t * timescale + ai as f32,
+                        );
                         p.vel = add(p.vel, [nx * sp * mask[0] * dt, ny * sp * mask[1] * dt, 0.0]);
                         ai += 1;
                     }
@@ -745,7 +964,11 @@ impl Sim {
                 let d = [p.pos[0] - c[0], p.pos[1] - c[1]];
                 let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
                 if l > 1e-3 && l < *dout {
-                    let s = if l <= *di { *si } else { lerp(*si, *so, ramp(l, *di, *dout)) };
+                    let s = if l <= *di {
+                        *si
+                    } else {
+                        lerp(*si, *so, ramp(l, *di, *dout))
+                    };
                     p.vel = add(p.vel, [-d[1] / l * s * dt, d[0] / l * s * dt, 0.0]);
                 }
             }
@@ -761,7 +984,10 @@ impl Sim {
 
         // Children.
         let positions: Vec<V3> = self.particles.iter().map(|p| p.pos).collect();
-        let (spawned, died) = (std::mem::take(&mut self.spawned), std::mem::take(&mut self.died));
+        let (spawned, died) = (
+            std::mem::take(&mut self.spawned),
+            std::mem::take(&mut self.died),
+        );
         for (kind, origin, child) in &mut self.children {
             match kind {
                 ChildKind::Static => child.step_with_sources(dt, cps, &[*origin]),
@@ -776,14 +1002,23 @@ impl Sim {
                     }
                 }
                 ChildKind::EventSpawn | ChildKind::EventDeath => {
-                    let src = if *kind == ChildKind::EventSpawn { &spawned } else { &died };
+                    let src = if *kind == ChildKind::EventSpawn {
+                        &spawned
+                    } else {
+                        &died
+                    };
                     child.step_with_sources(dt, cps, &[]);
                     child.particles.retain(|p| p.age > 0.0 || false);
                     // Burst: a few particles at every event position.
-                    let burst = (child.desc.emitters.first().map(|e| e.rate).unwrap_or(10.0) / 10.0).clamp(1.0, 10.0) as usize;
+                    let burst = (child.desc.emitters.first().map(|e| e.rate).unwrap_or(10.0) / 10.0)
+                        .clamp(1.0, 10.0) as usize;
                     for at in src {
                         for _ in 0..burst {
-                            let ei = if child.desc.emitters.is_empty() { None } else { Some(0) };
+                            let ei = if child.desc.emitters.is_empty() {
+                                None
+                            } else {
+                                Some(0)
+                            };
                             child.spawn(add(*at, *origin), ei);
                         }
                     }
@@ -840,7 +1075,13 @@ mod tests {
         let d = parse_system(&snow(), &none, 0).unwrap();
         assert_eq!(d.maxcount, 300);
         assert_eq!(d.emitters.len(), 1);
-        assert_eq!(d.emitters[0].kind, EmitterKind::Sphere { dmin: 10.0, dmax: 2160.0 });
+        assert_eq!(
+            d.emitters[0].kind,
+            EmitterKind::Sphere {
+                dmin: 10.0,
+                dmax: 2160.0
+            }
+        );
         assert_eq!(d.emitters[0].origin, [0.0, 1300.0, 0.0]);
         assert_eq!(d.inits.len(), 4);
         assert_eq!(d.ops.len(), 4);
@@ -851,7 +1092,10 @@ mod tests {
     #[test]
     fn unknown_blocks_reported_not_fatal() {
         let mut v = snow();
-        v["operator"].as_array_mut().unwrap().push(json!({"name": "remapvalue"}));
+        v["operator"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "remapvalue"}));
         let d = parse_system(&v, &none, 0).unwrap();
         assert_eq!(d.unsupported, vec!["operator remapvalue".to_string()]);
         assert!(parse_system(&json!({"emitter": [{"name": "nope"}]}), &none, 0).is_err());
@@ -865,9 +1109,17 @@ mod tests {
             s.step(1.0 / 30.0, &[]);
         }
         // 15/s for 1 s (± float accumulation)
-        assert!((14..=15).contains(&s.particles.len()), "{}", s.particles.len());
+        assert!(
+            (14..=15).contains(&s.particles.len()),
+            "{}",
+            s.particles.len()
+        );
         // count override caps the population, rate override scales emission
-        let ov = Overrides { count: 0.1, rate: 100.0, ..Default::default() };
+        let ov = Overrides {
+            count: 0.1,
+            rate: 100.0,
+            ..Default::default()
+        };
         let mut s = Sim::new(d, ov, 7);
         for _ in 0..60 {
             s.step(1.0 / 30.0, &[]);
@@ -914,7 +1166,11 @@ mod tests {
         }
         let p = &s.particles[0];
         assert!((p.size - 20.0).abs() < 0.5, "{}", p.size);
-        assert!((p.color[1] - 0.5).abs() < 0.02 && (p.color[0] - 1.0).abs() < 1e-3, "{:?}", p.color);
+        assert!(
+            (p.color[1] - 0.5).abs() < 0.02 && (p.color[0] - 1.0).abs() < 1e-3,
+            "{:?}",
+            p.color
+        );
     }
 
     #[test]
@@ -931,7 +1187,11 @@ mod tests {
         for _ in 0..30 {
             s.step(1.0 / 30.0, &cps);
         }
-        assert!(s.particles[0].pos[0] < -5.0, "pushed away from the cursor: {:?}", s.particles[0].pos);
+        assert!(
+            s.particles[0].pos[0] < -5.0,
+            "pushed away from the cursor: {:?}",
+            s.particles[0].pos
+        );
     }
 
     #[test]
@@ -956,13 +1216,19 @@ mod tests {
         }
         let c = s.children().next().unwrap();
         assert!(!c.particles.is_empty());
-        assert!(c.particles.iter().all(|p| (p.pos[0] - 500.0).abs() < 1.0), "children spawn at the parent");
+        assert!(
+            c.particles.iter().all(|p| (p.pos[0] - 500.0).abs() < 1.0),
+            "children spawn at the parent"
+        );
         assert!(s.total_count() > 1);
     }
 
     #[test]
     fn overrides_parse() {
-        let m: Map<String, Value> = serde_json::from_str(r#"{"rate": 2, "size": 0.5, "colorn": "1 0.5 0", "brightness": 2}"#).unwrap();
+        let m: Map<String, Value> = serde_json::from_str(
+            r#"{"rate": 2, "size": 0.5, "colorn": "1 0.5 0", "brightness": 2}"#,
+        )
+        .unwrap();
         let o = Overrides::parse(&m);
         assert_eq!((o.rate, o.size, o.count), (2.0, 0.5, 1.0));
         assert_eq!(o.color, [2.0, 1.0, 0.0]);
@@ -987,14 +1253,36 @@ mod tests {
         let d = super::super::steam::discover(&Default::default());
         let idx = super::super::project::Index::build(&d);
         let (mut ok, mut err) = (0, 0);
-        for p in idx.presets.iter().filter(|p| p.kind == super::super::project::PresetType::Scene) {
-            let pkg = std::fs::read_dir(&p.dir).ok().and_then(|rd| rd.flatten().map(|e| e.path()).find(|x| x.extension().is_some_and(|e| e == "pkg")));
+        for p in idx
+            .presets
+            .iter()
+            .filter(|p| p.kind == super::super::project::PresetType::Scene)
+        {
+            let pkg = std::fs::read_dir(&p.dir).ok().and_then(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .find(|x| x.extension().is_some_and(|e| e == "pkg"))
+            });
             let pkg = pkg.and_then(|x| super::super::pkg::Pkg::open(&x).ok());
             let vfs = super::super::vfs::Vfs::new(Some(&p.dir), pkg, d.assets_dir().as_deref());
-            let names: Vec<String> = vfs.pkg.as_ref().map(|k| k.entries.keys().filter(|n| n.starts_with("particles/") && n.ends_with(".json")).cloned().collect()).unwrap_or_default();
+            let names: Vec<String> = vfs
+                .pkg
+                .as_ref()
+                .map(|k| {
+                    k.entries
+                        .keys()
+                        .filter(|n| n.starts_with("particles/") && n.ends_with(".json"))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
             for n in names {
                 let load = |x: &str| vfs.read_json(x).ok();
-                match vfs.read_json(&n).map_err(|e| e).and_then(|v| parse_system(&v, &load, 0)) {
+                match vfs
+                    .read_json(&n)
+                    .map_err(|e| e)
+                    .and_then(|v| parse_system(&v, &load, 0))
+                {
                     Ok(_) => ok += 1,
                     Err(_) => err += 1,
                 }

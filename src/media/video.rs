@@ -10,11 +10,11 @@ use crate::gfx::{fit, yuv_matrix, Gfx, Pixel, QuadCB};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows::core::{Interface, GUID, HSTRING};
-use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Variant::{VT_I8, VT_UI8};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Variant::{VT_I8, VT_UI8};
 
 const FIRST_VIDEO: u32 = 0xFFFF_FFFC;
 const ALL_STREAMS: u32 = 0xFFFF_FFFE;
@@ -47,9 +47,11 @@ impl DeviceManager {
         unsafe {
             let mut token = 0u32;
             let mut mgr = None;
-            MFCreateDXGIDeviceManager(&mut token, &mut mgr).map_err(|e| format!("MFCreateDXGIDeviceManager: {e}"))?;
+            MFCreateDXGIDeviceManager(&mut token, &mut mgr)
+                .map_err(|e| format!("MFCreateDXGIDeviceManager: {e}"))?;
             let mgr = mgr.unwrap();
-            mgr.ResetDevice(&gfx.device, token).map_err(|e| format!("ResetDevice: {e}"))?;
+            mgr.ResetDevice(&gfx.device, token)
+                .map_err(|e| format!("ResetDevice: {e}"))?;
             Ok(DeviceManager { mgr })
         }
     }
@@ -73,7 +75,13 @@ pub struct VideoPlayer {
     path: PathBuf,
     mgr: IMFDXGIDeviceManager,
     reader: Option<Reader>,
-    tex: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, ID3D11ShaderResourceView, u32, u32)>,
+    tex: Option<(
+        ID3D11Texture2D,
+        ID3D11ShaderResourceView,
+        ID3D11ShaderResourceView,
+        u32,
+        u32,
+    )>,
     yuv: [[f32; 4]; 3],
     pending: Option<Pending>,
     clock: Clock,
@@ -164,22 +172,37 @@ impl VideoPlayer {
             let mut attrs = None;
             MFCreateAttributes(&mut attrs, 4).map_err(|e| format!("MFCreateAttributes: {e}"))?;
             let attrs: IMFAttributes = attrs.unwrap();
-            attrs.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &self.mgr).map_err(|e| format!("set D3D manager: {e}"))?;
-            attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1).ok();
+            attrs
+                .SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &self.mgr)
+                .map_err(|e| format!("set D3D manager: {e}"))?;
+            attrs
+                .SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)
+                .ok();
             attrs.SetUINT32(&MF_SOURCE_READER_DISABLE_DXVA, 0).ok();
             let url = HSTRING::from(self.path.as_os_str());
-            let reader = MFCreateSourceReaderFromURL(&url, &attrs)
-                .map_err(|e| format!("cannot open {} (unsupported container/codec?): {e}", self.path.display()))?;
+            let reader = MFCreateSourceReaderFromURL(&url, &attrs).map_err(|e| {
+                format!(
+                    "cannot open {} (unsupported container/codec?): {e}",
+                    self.path.display()
+                )
+            })?;
             reader.SetStreamSelection(ALL_STREAMS, false).ok();
-            reader.SetStreamSelection(FIRST_VIDEO, true).map_err(|e| format!("no video stream: {e}"))?;
+            reader
+                .SetStreamSelection(FIRST_VIDEO, true)
+                .map_err(|e| format!("no video stream: {e}"))?;
 
-            let native = reader.GetNativeMediaType(FIRST_VIDEO, 0).map_err(|e| format!("GetNativeMediaType: {e}"))?;
+            let native = reader
+                .GetNativeMediaType(FIRST_VIDEO, 0)
+                .map_err(|e| format!("GetNativeMediaType: {e}"))?;
             let sub = native.GetGUID(&MF_MT_SUBTYPE).unwrap_or_default();
             self.codec = fourcc_name(&sub);
 
             // Ask the (hardware) decoder for NV12, then P010 for 10-bit content.
             let mut chosen = None;
-            for (g, f) in [(MFVideoFormat_NV12, DXGI_FORMAT_NV12), (MFVideoFormat_P010, DXGI_FORMAT_P010)] {
+            for (g, f) in [
+                (MFVideoFormat_NV12, DXGI_FORMAT_NV12),
+                (MFVideoFormat_P010, DXGI_FORMAT_P010),
+            ] {
                 let mt = MFCreateMediaType().map_err(|e| format!("MFCreateMediaType: {e}"))?;
                 mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok();
                 mt.SetGUID(&MF_MT_SUBTYPE, &g).ok();
@@ -189,28 +212,55 @@ impl VideoPlayer {
                 }
             }
             let format = chosen.ok_or_else(|| {
-                format!("no hardware decoder output (NV12/P010) for codec {} in {}", self.codec, self.path.display())
+                format!(
+                    "no hardware decoder output (NV12/P010) for codec {} in {}",
+                    self.codec,
+                    self.path.display()
+                )
             })?;
-            let cur = reader.GetCurrentMediaType(FIRST_VIDEO).map_err(|e| format!("GetCurrentMediaType: {e}"))?;
+            let cur = reader
+                .GetCurrentMediaType(FIRST_VIDEO)
+                .map_err(|e| format!("GetCurrentMediaType: {e}"))?;
             let fs = cur.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0);
             let (mut frame_w, mut frame_h) = ((fs >> 32) as u32, fs as u32);
             // Prefer the display aperture (e.g. 1920x1080 inside a 1920x1088 coded frame).
             let mut ap = MFVideoArea::default();
-            let ap_bytes = std::slice::from_raw_parts_mut(&mut ap as *mut MFVideoArea as *mut u8, std::mem::size_of::<MFVideoArea>());
-            if cur.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, ap_bytes, None).is_ok() && ap.Area.cx > 0 && ap.Area.cy > 0 {
+            let ap_bytes = std::slice::from_raw_parts_mut(
+                &mut ap as *mut MFVideoArea as *mut u8,
+                std::mem::size_of::<MFVideoArea>(),
+            );
+            if cur
+                .GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, ap_bytes, None)
+                .is_ok()
+                && ap.Area.cx > 0
+                && ap.Area.cy > 0
+            {
                 frame_w = ap.Area.cx as u32;
                 frame_h = ap.Area.cy as u32;
             }
             // The container's native type carries the real frame rate; the decoder output
             // type sometimes reports a default.
-            let fr = native.GetUINT64(&MF_MT_FRAME_RATE).or_else(|_| cur.GetUINT64(&MF_MT_FRAME_RATE)).unwrap_or(0);
+            let fr = native
+                .GetUINT64(&MF_MT_FRAME_RATE)
+                .or_else(|_| cur.GetUINT64(&MF_MT_FRAME_RATE))
+                .unwrap_or(0);
             let (num, den) = ((fr >> 32) as i64, (fr & 0xffff_ffff) as i64);
-            let frame_dur = if num > 0 && den > 0 { 10_000_000 * den / num } else { 333_333 };
+            let frame_dur = if num > 0 && den > 0 {
+                10_000_000 * den / num
+            } else {
+                333_333
+            };
             let matrix = match cur.GetUINT32(&MF_MT_YUV_MATRIX).unwrap_or(0) {
                 2 => 601, // MFVideoTransferMatrix_BT601
                 4 => 2020,
                 1 => 709,
-                _ => if frame_h >= 720 { 709 } else { 601 },
+                _ => {
+                    if frame_h >= 720 {
+                        709
+                    } else {
+                        601
+                    }
+                }
             };
             let full = cur.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).unwrap_or(0) == 1; // MFNominalRange_0_255
             self.yuv = yuv_matrix(matrix, full);
@@ -228,7 +278,13 @@ impl VideoPlayer {
                 self.duration as f64 / 1e7
             );
             self.vis = (frame_w, frame_h);
-            self.reader = Some(Reader { reader, frame_w, frame_h, format, frame_dur });
+            self.reader = Some(Reader {
+                reader,
+                frame_w,
+                frame_h,
+                format,
+                frame_dur,
+            });
         }
         Ok(())
     }
@@ -244,7 +300,14 @@ impl VideoPlayer {
             let mut sample = None;
             unsafe {
                 r.reader
-                    .ReadSample(FIRST_VIDEO, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample))
+                    .ReadSample(
+                        FIRST_VIDEO,
+                        0,
+                        None,
+                        Some(&mut flags),
+                        Some(&mut ts),
+                        Some(&mut sample),
+                    )
                     .map_err(|e| format!("ReadSample: {e}"))?;
             }
             let el = t_read.elapsed();
@@ -260,12 +323,26 @@ impl VideoPlayer {
                     let fs = unsafe { cur.GetUINT64(&MF_MT_FRAME_SIZE) }.unwrap_or(0);
                     let mut vis = ((fs >> 32) as u32, fs as u32);
                     let mut ap = MFVideoArea::default();
-                    let ap_bytes = unsafe { std::slice::from_raw_parts_mut(&mut ap as *mut MFVideoArea as *mut u8, std::mem::size_of::<MFVideoArea>()) };
-                    if unsafe { cur.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, ap_bytes, None) }.is_ok() && ap.Area.cx > 0 && ap.Area.cy > 0 {
+                    let ap_bytes = unsafe {
+                        std::slice::from_raw_parts_mut(
+                            &mut ap as *mut MFVideoArea as *mut u8,
+                            std::mem::size_of::<MFVideoArea>(),
+                        )
+                    };
+                    if unsafe { cur.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, ap_bytes, None) }
+                        .is_ok()
+                        && ap.Area.cx > 0
+                        && ap.Area.cy > 0
+                    {
                         vis = (ap.Area.cx as u32, ap.Area.cy as u32);
                     }
                     if vis.0 > 0 && vis != self.vis {
-                        crate::info!("{}: output size now {}x{}", self.path.display(), vis.0, vis.1);
+                        crate::info!(
+                            "{}: output size now {}x{}",
+                            self.path.display(),
+                            vis.0,
+                            vis.1
+                        );
                         self.vis = vis;
                     }
                 }
@@ -277,7 +354,10 @@ impl VideoPlayer {
                         self.last_dur = d;
                     }
                 }
-                return Ok(Pending { sample: s, disp: ts + self.loop_offset });
+                return Ok(Pending {
+                    sample: s,
+                    disp: ts + self.loop_offset,
+                });
             }
             if flags & RF_EOS != 0 {
                 eos_count += 1;
@@ -285,7 +365,12 @@ impl VideoPlayer {
                     return Err("stream produced no frames".into());
                 }
                 // Seamless loop: continue the timeline right after the last frame.
-                self.loop_offset += self.last_ts + if self.last_dur > 0 { self.last_dur } else { r.frame_dur };
+                self.loop_offset += self.last_ts
+                    + if self.last_dur > 0 {
+                        self.last_dur
+                    } else {
+                        r.frame_dur
+                    };
                 self.last_ts = 0;
                 unsafe {
                     r.reader
@@ -299,7 +384,10 @@ impl VideoPlayer {
 
     fn show(&mut self, gfx: &Gfx, p: Pending) -> Result<(), String> {
         unsafe {
-            let buf = p.sample.GetBufferByIndex(0).map_err(|e| format!("GetBufferByIndex: {e}"))?;
+            let buf = p
+                .sample
+                .GetBufferByIndex(0)
+                .map_err(|e| format!("GetBufferByIndex: {e}"))?;
             let dx: IMFDXGIBuffer = buf.cast().map_err(|_| {
                 format!(
                     "SOFTWARE DECODE DETECTED for {} (codec {}): Media Foundation returned a CPU buffer. \
@@ -309,7 +397,8 @@ impl VideoPlayer {
                 )
             })?;
             let mut raw: *mut std::ffi::c_void = std::ptr::null_mut();
-            dx.GetResource(&ID3D11Texture2D::IID, &mut raw).map_err(|e| format!("IMFDXGIBuffer::GetResource: {e}"))?;
+            dx.GetResource(&ID3D11Texture2D::IID, &mut raw)
+                .map_err(|e| format!("IMFDXGIBuffer::GetResource: {e}"))?;
             let src = ID3D11Texture2D::from_raw(raw);
             let sub = dx.GetSubresourceIndex().unwrap_or(0);
             let mut d = D3D11_TEXTURE2D_DESC::default();
@@ -325,14 +414,19 @@ impl VideoPlayer {
                     MipLevels: 1,
                     ArraySize: 1,
                     Format: d.Format,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
                     Usage: D3D11_USAGE_DEFAULT,
                     BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
                     CPUAccessFlags: 0,
                     MiscFlags: 0,
                 };
                 let mut t = None;
-                gfx.device.CreateTexture2D(&desc, None, Some(&mut t)).map_err(|e| format!("CreateTexture2D(video): {e}"))?;
+                gfx.device
+                    .CreateTexture2D(&desc, None, Some(&mut t))
+                    .map_err(|e| format!("CreateTexture2D(video): {e}"))?;
                 let t = t.unwrap();
                 let (yf, cf) = if d.Format == DXGI_FORMAT_P010 {
                     (DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM)
@@ -341,11 +435,18 @@ impl VideoPlayer {
                 };
                 let ysrv = gfx.srv(&t, yf)?;
                 let csrv = gfx.srv(&t, cf)?;
-                crate::info!("video texture {}x{} {:?} (decoder pool texture, array size {})", d.Width, d.Height, d.Format, d.ArraySize);
+                crate::info!(
+                    "video texture {}x{} {:?} (decoder pool texture, array size {})",
+                    d.Width,
+                    d.Height,
+                    d.Format,
+                    d.ArraySize
+                );
                 self.tex = Some((t, ysrv, csrv, d.Width, d.Height));
             }
             let (t, ..) = self.tex.as_ref().unwrap();
-            gfx.ctx.CopySubresourceRegion(t, 0, 0, 0, 0, &src, sub, None);
+            gfx.ctx
+                .CopySubresourceRegion(t, 0, 0, 0, 0, &src, sub, None);
         }
         self.last_shown = p.disp;
         self.frames_shown += 1;
@@ -355,17 +456,30 @@ impl VideoPlayer {
 
 impl Content for VideoPlayer {
     fn describe(&self) -> String {
-        let (w, h, fd) = self.reader.as_ref().map_or((0, 0, 0), |r| (r.frame_w, r.frame_h, r.frame_dur));
+        let (w, h, fd) = self
+            .reader
+            .as_ref()
+            .map_or((0, 0, 0), |r| (r.frame_w, r.frame_h, r.frame_dur));
         format!(
             "video {} [{} {}x{} {:.1}fps, hw-decode, shown={} dropped={}{}]",
             self.path.display(),
             self.codec,
             w,
             h,
-            if self.last_dur > 0 { 1e7 / self.last_dur as f64 } else if fd > 0 { 1e7 / fd as f64 } else { 0.0 },
+            if self.last_dur > 0 {
+                1e7 / self.last_dur as f64
+            } else if fd > 0 {
+                1e7 / fd as f64
+            } else {
+                0.0
+            },
             self.frames_shown,
             self.frames_dropped,
-            if self.reader.is_none() { ", decoder released" } else { "" }
+            if self.reader.is_none() {
+                ", decoder released"
+            } else {
+                ""
+            }
         )
     }
 
@@ -375,7 +489,11 @@ impl Content for VideoPlayer {
         }
         if self.reader.is_none() {
             let pos = self.last_shown - self.loop_offset;
-            let pos = if self.duration > 0 { pos.rem_euclid(self.duration) } else { 0 };
+            let pos = if self.duration > 0 {
+                pos.rem_euclid(self.duration)
+            } else {
+                0
+            };
             self.loop_offset = 0;
             self.last_ts = 0;
             self.open_reader(pos)?;
@@ -398,13 +516,23 @@ impl Content for VideoPlayer {
             let p = self.pending.take().unwrap();
             if media_now - disp > 5_000_000 {
                 // >0.5s behind (system stall): re-anchor instead of decoding a backlog.
-                crate::warn!("{}: {}ms behind, resyncing", self.path.display(), (media_now - disp) / 10_000);
+                crate::warn!(
+                    "{}: {}ms behind, resyncing",
+                    self.path.display(),
+                    (media_now - disp) / 10_000
+                );
                 self.clock.set(now, dur(disp));
             }
             if changed {
                 self.frames_dropped += 1;
                 if self.frames_dropped <= 50 {
-                    crate::info!("drop: media_now={}ms disp={}ms late={:.1}ms read_max={:.1}ms", media_now / 10_000, disp / 10_000, (media_now - disp) as f64 / 1e4, self.read_max.as_secs_f64() * 1e3);
+                    crate::info!(
+                        "drop: media_now={}ms disp={}ms late={:.1}ms read_max={:.1}ms",
+                        media_now / 10_000,
+                        disp / 10_000,
+                        (media_now - disp) as f64 / 1e4,
+                        self.read_max.as_secs_f64() * 1e3
+                    );
                 }
             }
             self.show(gfx, p)?;
@@ -437,7 +565,12 @@ impl Content for VideoPlayer {
             ..Default::default()
         }
         .with_ndc_rect(pl.ndc[0], pl.ndc[1], pl.ndc[2], pl.ndc[3]);
-        gfx.draw_quad(&cb, Pixel::Yuv, &[Some(ysrv.clone()), Some(csrv.clone())], &gfx.sampler_linear);
+        gfx.draw_quad(
+            &cb,
+            Pixel::Yuv,
+            &[Some(ysrv.clone()), Some(csrv.clone())],
+            &gfx.sampler_linear,
+        );
     }
 
     fn set_playing(&mut self, playing: bool, now: Instant) {

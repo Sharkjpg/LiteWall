@@ -36,7 +36,10 @@ struct Cursor<'a> {
 
 impl<'a> Cursor<'a> {
     fn u32(&mut self) -> Result<u32, String> {
-        let s = self.b.get(self.o..self.o + 4).ok_or("pkg: truncated header")?;
+        let s = self
+            .b
+            .get(self.o..self.o + 4)
+            .ok_or("pkg: truncated header")?;
         self.o += 4;
         Ok(u32::from_le_bytes(s.try_into().unwrap()))
     }
@@ -45,7 +48,10 @@ impl<'a> Cursor<'a> {
         if n > max {
             return Err(format!("pkg: string length {n} too large"));
         }
-        let s = self.b.get(self.o..self.o + n as usize).ok_or("pkg: truncated string")?;
+        let s = self
+            .b
+            .get(self.o..self.o + n as usize)
+            .ok_or("pkg: truncated string")?;
         self.o += n as usize;
         Ok(String::from_utf8_lossy(s).into_owned())
     }
@@ -53,11 +59,16 @@ impl<'a> Cursor<'a> {
 
 /// Parse a package header from the start of the file. `head` must contain the whole header
 /// (the caller retries with a bigger buffer on "truncated").
-pub fn parse_header(head: &[u8], total_len: u64) -> Result<(String, u64, BTreeMap<String, Entry>), String> {
+pub fn parse_header(
+    head: &[u8],
+    total_len: u64,
+) -> Result<(String, u64, BTreeMap<String, Entry>), String> {
     let mut c = Cursor { b: head, o: 0 };
     let version = c.string(64)?;
     if !version.starts_with("PKGV") {
-        return Err(format!("not a Wallpaper Engine package (magic {version:?})"));
+        return Err(format!(
+            "not a Wallpaper Engine package (magic {version:?})"
+        ));
     }
     let count = c.u32()?;
     if count > MAX_ENTRIES {
@@ -84,18 +95,26 @@ pub fn parse_header(head: &[u8], total_len: u64) -> Result<(String, u64, BTreeMa
 impl Pkg {
     pub fn open(path: &Path) -> Result<Pkg, String> {
         use std::io::Read;
-        let mut f = std::fs::File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+        let mut f =
+            std::fs::File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
         let len = f.metadata().map_err(|e| e.to_string())?.len();
         let mut want = 64 * 1024usize;
         loop {
             let n = want.min(len as usize);
             let mut head = vec![0u8; n];
             use std::io::Seek;
-            f.seek(std::io::SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-            f.read_exact(&mut head).map_err(|e| format!("read {}: {e}", path.display()))?;
+            f.seek(std::io::SeekFrom::Start(0))
+                .map_err(|e| e.to_string())?;
+            f.read_exact(&mut head)
+                .map_err(|e| format!("read {}: {e}", path.display()))?;
             match parse_header(&head, len) {
                 Ok((version, data_start, entries)) => {
-                    return Ok(Pkg { path: path.to_path_buf(), version, data_start, entries });
+                    return Ok(Pkg {
+                        path: path.to_path_buf(),
+                        version,
+                        data_start,
+                        entries,
+                    });
                 }
                 Err(e) if e.contains("truncated") && (n as u64) < len => want *= 4,
                 Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -114,7 +133,9 @@ impl Pkg {
         let mut buf = vec![0u8; e.size as usize];
         let mut done = 0usize;
         while done < buf.len() {
-            let n = f.seek_read(&mut buf[done..], self.data_start + e.offset + done as u64).ok()?;
+            let n = f
+                .seek_read(&mut buf[done..], self.data_start + e.offset + done as u64)
+                .ok()?;
             if n == 0 {
                 return None;
             }
@@ -152,7 +173,10 @@ mod tests {
 
     #[test]
     fn roundtrip_in_memory() {
-        let bytes = build("PKGV0019", &[("scene.json", b"{}"), ("materials/a.tex", b"0123456789")]);
+        let bytes = build(
+            "PKGV0019",
+            &[("scene.json", b"{}"), ("materials/a.tex", b"0123456789")],
+        );
         let (v, start, e) = parse_header(&bytes, bytes.len() as u64).unwrap();
         assert_eq!(v, "PKGV0019");
         assert_eq!(e.len(), 2);
@@ -163,7 +187,10 @@ mod tests {
 
     #[test]
     fn roundtrip_on_disk() {
-        let bytes = build("PKGV0001", &[("x/y.json", b"[1,2,3]"), ("big.bin", &vec![7u8; 300_000])]);
+        let bytes = build(
+            "PKGV0001",
+            &[("x/y.json", b"[1,2,3]"), ("big.bin", &vec![7u8; 300_000])],
+        );
         let dir = std::env::temp_dir().join(format!("litewall-pkg-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("t.pkg");
@@ -180,7 +207,9 @@ mod tests {
         assert!(parse_header(b"\x08\x00\x00\x00NOTAPKG!\x00\x00\x00\x00", 16).is_err());
         let bytes = build("PKGV0001", &[("a", b"abc")]);
         // Truncated header.
-        assert!(parse_header(&bytes[..10], bytes.len() as u64).unwrap_err().contains("truncated"));
+        assert!(parse_header(&bytes[..10], bytes.len() as u64)
+            .unwrap_err()
+            .contains("truncated"));
         // Entry beyond EOF.
         assert!(parse_header(&bytes, 5).is_err());
         // Absurd length.
@@ -190,7 +219,8 @@ mod tests {
     #[test]
     #[ignore = "needs a real Wallpaper Engine workshop scene.pkg"]
     fn real_workshop_pkg() {
-        let p = Path::new(r"D:\Steam Library\steamapps\workshop\content\431960\1108082133\scene.pkg");
+        let p =
+            Path::new(r"D:\Steam Library\steamapps\workshop\content\431960\1108082133\scene.pkg");
         let pkg = Pkg::open(p).unwrap();
         assert_eq!(pkg.version, "PKGV0001");
         assert_eq!(pkg.entries.len(), 19);

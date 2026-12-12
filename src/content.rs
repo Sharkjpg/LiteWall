@@ -45,7 +45,10 @@ pub struct Clock {
 
 impl Clock {
     pub fn new(now: Instant) -> Clock {
-        Clock { origin: now, paused_at: None }
+        Clock {
+            origin: now,
+            paused_at: None,
+        }
     }
     pub fn elapsed(&self, now: Instant) -> Duration {
         let t = self.paused_at.map_or(now, |p| p.min(now));

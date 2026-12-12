@@ -12,7 +12,10 @@ pub struct Placement {
 }
 
 pub fn place(fit: Fit, src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Placement {
-    let full = Placement { ndc: [-1.0, 1.0, 1.0, -1.0], uv: [0.0, 0.0, 1.0, 1.0] };
+    let full = Placement {
+        ndc: [-1.0, 1.0, 1.0, -1.0],
+        uv: [0.0, 0.0, 1.0, 1.0],
+    };
     if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
         return full;
     }
@@ -25,20 +28,32 @@ pub fn place(fit: Fit, src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Placem
                 // Source wider: crop left/right.
                 let vis = da / sa;
                 let u0 = ((1.0 - vis) / 2.0) as f32;
-                Placement { uv: [u0, 0.0, 1.0 - u0, 1.0], ..full }
+                Placement {
+                    uv: [u0, 0.0, 1.0 - u0, 1.0],
+                    ..full
+                }
             } else {
                 let vis = sa / da;
                 let v0 = ((1.0 - vis) / 2.0) as f32;
-                Placement { uv: [0.0, v0, 1.0, 1.0 - v0], ..full }
+                Placement {
+                    uv: [0.0, v0, 1.0, 1.0 - v0],
+                    ..full
+                }
             }
         }
         Fit::Contain => {
             if sa > da {
                 let h = (da / sa) as f32; // fraction of target height used
-                Placement { ndc: [-1.0, h, 1.0, -h], ..full }
+                Placement {
+                    ndc: [-1.0, h, 1.0, -h],
+                    ..full
+                }
             } else {
                 let w = (sa / da) as f32;
-                Placement { ndc: [-w, 1.0, w, -1.0], ..full }
+                Placement {
+                    ndc: [-w, 1.0, w, -1.0],
+                    ..full
+                }
             }
         }
     }

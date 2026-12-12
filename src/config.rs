@@ -81,7 +81,9 @@ pub fn config_path() -> PathBuf {
     if let Ok(p) = std::env::var("LITEWALL_CONFIG") {
         return PathBuf::from(p);
     }
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     base.join("LiteWall").join("config.json")
 }
 
@@ -89,7 +91,9 @@ pub fn log_path() -> PathBuf {
     if let Ok(p) = std::env::var("LITEWALL_LOG") {
         return PathBuf::from(p);
     }
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     base.join("LiteWall").join("litewall.log")
 }
 
@@ -98,7 +102,10 @@ impl Config {
         let p = config_path();
         match std::fs::read_to_string(&p) {
             Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-                crate::log::warn(&format!("config {} unreadable ({e}); using defaults", p.display()));
+                crate::log::warn(&format!(
+                    "config {} unreadable ({e}); using defaults",
+                    p.display()
+                ));
                 Config::default()
             }),
             Err(_) => Config::default(),
@@ -124,7 +131,13 @@ mod tests {
         let c: Config = serde_json::from_str("{}").unwrap();
         assert_eq!(c, Config::default());
         let mut c = Config::default();
-        c.monitors.insert("DISPLAY1".into(), Assignment { path: "a.mp4".into(), fit: Fit::Contain });
+        c.monitors.insert(
+            "DISPLAY1".into(),
+            Assignment {
+                path: "a.mp4".into(),
+                fit: Fit::Contain,
+            },
+        );
         let s = serde_json::to_string(&c).unwrap();
         assert_eq!(serde_json::from_str::<Config>(&s).unwrap(), c);
         assert_eq!("fill".parse::<Fit>().unwrap(), Fit::Cover);

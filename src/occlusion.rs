@@ -23,7 +23,12 @@ pub struct Rect {
 
 impl Rect {
     pub const fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
-        Rect { left, top, right, bottom }
+        Rect {
+            left,
+            top,
+            right,
+            bottom,
+        }
     }
     pub fn width(&self) -> i32 {
         self.right - self.left
@@ -103,7 +108,10 @@ pub struct OcclusionConfig {
 
 impl Default for OcclusionConfig {
     fn default() -> Self {
-        OcclusionConfig { union_threshold: 0.97, fullscreen_tolerance: 2 }
+        OcclusionConfig {
+            union_threshold: 0.97,
+            fullscreen_tolerance: 2,
+        }
     }
 }
 
@@ -164,10 +172,20 @@ pub fn union_area(rects: &[Rect], clip: &Rect) -> i64 {
 
 /// Fraction (0..=1) of each monitor covered by the union of eligible windows (diagnostics).
 pub fn coverage_fractions(monitors: &[Rect], windows: &[WindowFacts]) -> Vec<f64> {
-    let rects: Vec<Rect> = windows.iter().filter(|w| w.eligible()).map(|w| w.rect).collect();
+    let rects: Vec<Rect> = windows
+        .iter()
+        .filter(|w| w.eligible())
+        .map(|w| w.rect)
+        .collect();
     monitors
         .iter()
-        .map(|m| if m.is_empty() { 0.0 } else { union_area(&rects, m) as f64 / m.area() as f64 })
+        .map(|m| {
+            if m.is_empty() {
+                0.0
+            } else {
+                union_area(&rects, m) as f64 / m.area() as f64
+            }
+        })
         .collect()
 }
 
@@ -297,7 +315,10 @@ pub mod win {
 
     /// Gather facts about every top-level window (cheap: one EnumWindows pass).
     pub fn snapshot_windows() -> Vec<WindowFacts> {
-        let mut ctx = Ctx { out: Vec::with_capacity(64), own_pid: std::process::id() };
+        let mut ctx = Ctx {
+            out: Vec::with_capacity(64),
+            own_pid: std::process::id(),
+        };
         unsafe {
             let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut Ctx as isize));
         }
@@ -318,11 +339,18 @@ mod tests {
         for _ in 0..n {
             count = win::snapshot_windows().len();
         }
-        eprintln!("snapshot_windows: {count} visible windows, {:?} per call", t.elapsed() / n);
+        eprintln!(
+            "snapshot_windows: {count} visible windows, {:?} per call",
+            t.elapsed() / n
+        );
     }
 
     fn win(r: Rect) -> WindowFacts {
-        WindowFacts { rect: r, visible: true, ..Default::default() }
+        WindowFacts {
+            rect: r,
+            visible: true,
+            ..Default::default()
+        }
     }
 
     // The user's real layout: 1080p left, 1440p primary, portrait 1080p right.
@@ -336,7 +364,10 @@ mod tests {
 
     #[test]
     fn empty_desktop_uncovered() {
-        assert_eq!(compute_coverage(&mons(), &[], &Default::default()), vec![None, None, None]);
+        assert_eq!(
+            compute_coverage(&mons(), &[], &Default::default()),
+            vec![None, None, None]
+        );
     }
 
     #[test]
@@ -353,7 +384,10 @@ mod tests {
         let mut w = win(Rect::new(0, 0, 2560, 1440));
         w.maximized = true;
         w.minimized = true;
-        assert_eq!(compute_coverage(&mons(), &[w], &Default::default()), vec![None, None, None]);
+        assert_eq!(
+            compute_coverage(&mons(), &[w], &Default::default()),
+            vec![None, None, None]
+        );
     }
 
     #[test]
@@ -374,14 +408,20 @@ mod tests {
     fn cloaked_window_ignored() {
         let mut w = win(Rect::new(0, 0, 2560, 1440));
         w.cloaked = true;
-        assert_eq!(compute_coverage(&mons(), &[w], &Default::default())[1], None);
+        assert_eq!(
+            compute_coverage(&mons(), &[w], &Default::default())[1],
+            None
+        );
     }
 
     #[test]
     fn click_through_overlay_ignored() {
         let mut w = win(Rect::new(0, 0, 2560, 1440));
         w.click_through = true;
-        assert_eq!(compute_coverage(&mons(), &[w], &Default::default())[1], None);
+        assert_eq!(
+            compute_coverage(&mons(), &[w], &Default::default())[1],
+            None
+        );
     }
 
     #[test]
@@ -390,14 +430,20 @@ mod tests {
         t.tool_window = true;
         let mut s = win(Rect::new(-1920, 0, 3640, 1920));
         s.ignored = true;
-        assert_eq!(compute_coverage(&mons(), &[t, s], &Default::default()), vec![None, None, None]);
+        assert_eq!(
+            compute_coverage(&mons(), &[t, s], &Default::default()),
+            vec![None, None, None]
+        );
     }
 
     #[test]
     fn invisible_window_ignored() {
         let mut w = win(Rect::new(0, 0, 2560, 1440));
         w.visible = false;
-        assert_eq!(compute_coverage(&mons(), &[w], &Default::default())[1], None);
+        assert_eq!(
+            compute_coverage(&mons(), &[w], &Default::default())[1],
+            None
+        );
     }
 
     #[test]
@@ -407,8 +453,14 @@ mod tests {
         // Taskbar strip (48px) left uncovered: 1392/1440 = 96.7% < 97% → not covered
         let c = compute_coverage(&mons(), &[a.clone(), b.clone()], &Default::default());
         assert_eq!(c[1], None);
-        let cfg = OcclusionConfig { union_threshold: 0.95, ..Default::default() };
-        assert_eq!(compute_coverage(&mons(), &[a, b], &cfg)[1], Some(CoverReason::Union));
+        let cfg = OcclusionConfig {
+            union_threshold: 0.95,
+            ..Default::default()
+        };
+        assert_eq!(
+            compute_coverage(&mons(), &[a, b], &cfg)[1],
+            Some(CoverReason::Union)
+        );
     }
 
     #[test]
@@ -418,7 +470,12 @@ mod tests {
         let bottom = win(Rect::new(2560, 936, 3640, 1860));
         let taskbar = win(Rect::new(2560, 1872, 3640, 1920));
         let c = compute_coverage(&mons(), &[top.clone(), bottom.clone()], &Default::default());
-        assert_eq!(c[2], None, "without the taskbar only 97.5% is covered by windows? {:?}", coverage_fractions(&mons(), &[top.clone(), bottom.clone()]));
+        assert_eq!(
+            c[2],
+            None,
+            "without the taskbar only 97.5% is covered by windows? {:?}",
+            coverage_fractions(&mons(), &[top.clone(), bottom.clone()])
+        );
         let c = compute_coverage(&mons(), &[top, bottom, taskbar], &Default::default());
         assert_eq!(c[2], Some(CoverReason::Union));
     }
@@ -426,7 +483,10 @@ mod tests {
     #[test]
     fn small_window_does_not_cover() {
         let w = win(Rect::new(100, 100, 1000, 800));
-        assert_eq!(compute_coverage(&mons(), &[w], &Default::default()), vec![None, None, None]);
+        assert_eq!(
+            compute_coverage(&mons(), &[w], &Default::default()),
+            vec![None, None, None]
+        );
     }
 
     #[test]
@@ -449,8 +509,14 @@ mod tests {
     #[test]
     fn fullscreen_tolerance() {
         let w = win(Rect::new(1, 1, 2559, 1439));
-        assert_eq!(compute_coverage(&mons(), &[w.clone()], &Default::default())[1], Some(CoverReason::Fullscreen));
-        let cfg = OcclusionConfig { fullscreen_tolerance: 0, union_threshold: 1.0 };
+        assert_eq!(
+            compute_coverage(&mons(), &[w.clone()], &Default::default())[1],
+            Some(CoverReason::Fullscreen)
+        );
+        let cfg = OcclusionConfig {
+            fullscreen_tolerance: 0,
+            union_threshold: 1.0,
+        };
         assert_eq!(compute_coverage(&mons(), &[w], &cfg)[1], None);
     }
 }
