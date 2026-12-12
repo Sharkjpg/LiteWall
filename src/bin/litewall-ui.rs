@@ -17,7 +17,11 @@ use windows::{
         Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{
+            Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_FOCUS, ODS_SELECTED},
+            Input::KeyboardAndMouse::*,
+            WindowsAndMessaging::*,
+        },
     },
 };
 
@@ -34,6 +38,89 @@ const PREVIEW: i32 = 110;
 const CURRENT: i32 = 111;
 const TITLE: i32 = 112;
 const CLEAR: i32 = 113;
+const COMPAT: i32 = 114;
+const STATS: i32 = 115;
+const ROW: u32 = 22;
+const SS_RIGHT: u32 = 0x2;
+/// Grade of the selected entry, for colouring the compatibility line (UI thread only).
+static SELECTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(3);
+
+fn grade_color(g: usize, text: bool) -> COLORREF {
+    let (r, gr, b) = match (g, text) {
+        (0, false) => (46, 160, 67),
+        (0, true) => (24, 120, 45),
+        (1, false) => (232, 182, 0),
+        (1, true) => (150, 105, 0),
+        (2, false) => (215, 58, 73),
+        (2, true) => (185, 30, 45),
+        _ => (150, 150, 150),
+    };
+    COLORREF(r | (gr << 8) | (b << 16))
+}
+
+unsafe fn draw_item(d: &DRAWITEMSTRUCT) {
+    if d.itemID == u32::MAX {
+        return;
+    }
+    let selected = d.itemState.0 & ODS_SELECTED.0 != 0;
+    let mut rc = d.rcItem;
+    FillRect(
+        d.hDC,
+        &rc,
+        GetSysColorBrush(if selected {
+            COLOR_HIGHLIGHT
+        } else {
+            COLOR_WINDOW
+        }),
+    );
+    // Grade dot.
+    let dot = CreateSolidBrush(grade_color(d.itemData, false));
+    let old_brush = SelectObject(d.hDC, dot.into());
+    let pen = SelectObject(d.hDC, GetStockObject(NULL_PEN));
+    let cy = (rc.top + rc.bottom) / 2;
+    let _ = Ellipse(d.hDC, rc.left + 7, cy - 5, rc.left + 18, cy + 6);
+    SelectObject(d.hDC, pen);
+    SelectObject(d.hDC, old_brush);
+    let _ = DeleteObject(dot.into());
+    // Label.
+    let len = SendMessageW(
+        d.hwndItem,
+        LB_GETTEXTLEN,
+        Some(WPARAM(d.itemID as usize)),
+        None,
+    )
+    .0;
+    if len > 0 {
+        let mut buf = vec![0u16; len as usize + 1];
+        SendMessageW(
+            d.hwndItem,
+            LB_GETTEXT,
+            Some(WPARAM(d.itemID as usize)),
+            Some(LPARAM(buf.as_mut_ptr() as isize)),
+        );
+        buf.truncate(len as usize);
+        SetBkMode(d.hDC, TRANSPARENT);
+        SetTextColor(
+            d.hDC,
+            COLORREF(GetSysColor(if selected {
+                COLOR_HIGHLIGHTTEXT
+            } else {
+                COLOR_WINDOWTEXT
+            })),
+        );
+        rc.left += 25;
+        rc.right -= 4;
+        DrawTextW(
+            d.hDC,
+            &mut buf,
+            &mut rc,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+    }
+    if d.itemState.0 & ODS_FOCUS.0 != 0 {
+        let _ = DrawFocusRect(d.hDC, &d.rcItem);
+    }
+}
 const RATES: [u64; 8] = [0, 15, 24, 30, 48, 60, 90, 120];
 const FITS: [&str; 3] = ["Cover", "Contain", "Stretch"];
 const ACTION: u32 = WM_APP + 1;
@@ -52,6 +139,23 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         // Defer notifications so SendMessage reentrancy cannot alias App.
         WM_COMMAND => {
             let _ = PostMessageW(Some(h), ACTION, wp, lp);
+        }
+        WM_MEASUREITEM if wp.0 == LIST as usize => {
+            (*(lp.0 as *mut MEASUREITEMSTRUCT)).itemHeight = ROW;
+            return LRESULT(1);
+        }
+        WM_DRAWITEM if wp.0 == LIST as usize => {
+            draw_item(&*(lp.0 as *const DRAWITEMSTRUCT));
+            return LRESULT(1);
+        }
+        WM_CTLCOLORSTATIC if GetDlgItem(Some(h), COMPAT).is_ok_and(|c| c.0 == lp.0 as *mut _) => {
+            let dc = HDC(wp.0 as _);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(
+                dc,
+                grade_color(SELECTED.load(std::sync::atomic::Ordering::Relaxed), true),
+            );
+            return LRESULT(GetSysColorBrush(COLOR_BTNFACE).0 as isize);
         }
         _ => return DefWindowProcW(h, msg, wp, lp),
     }
@@ -179,7 +283,17 @@ impl Window {
                 CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0,
             )
         };
-        control(TITLE, "STATIC", "Wallpapers", 20, 15, 415, 32, 0)?;
+        control(TITLE, "STATIC", "Wallpapers", 20, 15, 125, 32, 0)?;
+        control(
+            STATS,
+            "STATIC",
+            "",
+            145,
+            25,
+            285,
+            20,
+            SS_NOPREFIX | SS_RIGHT,
+        )?;
         control(
             LIST,
             "LISTBOX",
@@ -187,9 +301,15 @@ impl Window {
             20,
             56,
             410,
-            369,
-            WS_BORDER.0 | WS_VSCROLL.0 | LBS_NOTIFY as u32,
+            308,
+            WS_BORDER.0
+                | WS_VSCROLL.0
+                | LBS_NOTIFY as u32
+                | LBS_OWNERDRAWFIXED as u32
+                | LBS_HASSTRINGS as u32
+                | LBS_NOINTEGRALHEIGHT as u32,
         )?;
+        control(COMPAT, "STATIC", "", 20, 368, 410, 64, SS_NOPREFIX)?;
         label("Preview", 452, 22, 232)?;
         control(
             PREVIEW,
@@ -295,12 +415,106 @@ struct App {
     rates: Vec<u64>,
     timeouts: Vec<u64>,
     last: Instant,
+    cache_seen: Option<std::time::SystemTime>,
+    checking: bool,
+    checker: Option<std::process::Child>,
+    /// Unchecked count when the current batch started (stops if a batch makes no progress).
+    batch_from: usize,
 }
 impl App {
+    fn selected(&self) -> Option<&library::Entry> {
+        self.entries.get(self.w.index(LIST))
+    }
+    fn counts(&self) -> [usize; 4] {
+        let mut c = [0; 4];
+        for e in &self.entries {
+            c[e.grade() as usize] += 1;
+        }
+        c
+    }
+    fn stats(&self) {
+        let [g, y, r, u] = self.counts();
+        let s = if u > 0 {
+            format!("{g} green  ·  {y} yellow  ·  {r} red")
+        } else {
+            format!(
+                "{}  ·  {g} green  ·  {y} yellow  ·  {r} red",
+                self.entries.len()
+            )
+        };
+        self.w.text(STATS, &s);
+    }
+    fn compat_line(&self) {
+        use litewall::compat::Grade;
+        let (grade, text) = match self.selected() {
+            None => (3, String::new()),
+            Some(e) => {
+                let why = e.verdict.reasons.join("; ");
+                let text = match e.grade() {
+                    Grade::Green => "Green: works fully in LiteWall.".to_string(),
+                    Grade::Yellow => format!("Yellow: works, with issues: {why}"),
+                    Grade::Red => format!("Red: won't work in LiteWall: {why}"),
+                    Grade::Unknown if self.checking => format!(
+                        "Checking compatibility in the background… {} left",
+                        self.counts()[3]
+                    ),
+                    Grade::Unknown => "Not checked yet.".to_string(),
+                };
+                (e.grade() as usize, text)
+            }
+        };
+        SELECTED.store(grade, std::sync::atomic::Ordering::Relaxed);
+        self.w.text(COMPAT, &text);
+    }
+    /// Pick up grades written by the background check.
+    fn poll_grades(&mut self) {
+        let stamp = library::cache_stamp();
+        let fresh = stamp != self.cache_seen;
+        self.cache_seen = stamp;
+        if fresh && library::regrade(&mut self.entries) {
+            for (i, e) in self.entries.iter().enumerate() {
+                self.w.msg(LIST, LB_SETITEMDATA, i, e.grade() as isize);
+            }
+            unsafe {
+                let _ = InvalidateRect(Some(self.w.ctl(LIST)), None, false);
+            }
+            self.stats();
+            self.compat_line();
+            self.buttons();
+        }
+        let left = self.counts()[3];
+        if left == 0 {
+            self.checking = false;
+            return;
+        }
+        let exited = self
+            .checker
+            .as_mut()
+            .is_none_or(|c| c.try_wait().map_or(true, |s| s.is_some()));
+        if exited {
+            if left >= self.batch_from {
+                // The last batch graded nothing: stop rather than loop.
+                self.checking = false;
+                self.compat_line();
+                return;
+            }
+            self.start_batch(left);
+        }
+    }
+    fn start_batch(&mut self, left: usize) {
+        self.batch_from = left;
+        self.checker = library::check_in_background();
+        self.checking = self.checker.is_some();
+    }
     fn buttons(&self) {
         let online = self.state["ok"] == true;
-        self.w
-            .enable(APPLY, !self.busy && self.w.index(LIST) < self.entries.len());
+        let red = self
+            .selected()
+            .is_some_and(|e| e.grade() == litewall::compat::Grade::Red);
+        self.w.enable(
+            APPLY,
+            !self.busy && self.w.index(LIST) < self.entries.len() && !red,
+        );
         self.w.enable(PLAY, !self.busy && online);
         self.w.enable(CLEAR, !self.busy && online);
         self.w
@@ -404,6 +618,7 @@ impl App {
         if let Some(path) = self.entries.get(i).and_then(|e| e.preview.clone()) {
             let _ = self.previews.send((i, path));
         }
+        self.compat_line();
         self.buttons();
     }
     fn bitmap(&self, i: usize, handle: isize) {
@@ -424,12 +639,17 @@ impl App {
             Event::Library(entries) => {
                 self.entries = entries;
                 self.w.msg(LIST, WM_SETREDRAW, 0, 0);
-                for e in &self.entries {
-                    self.w.add(LIST, &e.label)
+                for (i, e) in self.entries.iter().enumerate() {
+                    self.w.add(LIST, &e.label);
+                    self.w.msg(LIST, LB_SETITEMDATA, i, e.grade() as isize);
                 }
                 self.w.msg(LIST, WM_SETREDRAW, 1, 0);
-                self.w
-                    .text(TITLE, &format!("Wallpapers   ·   {}", self.entries.len()));
+                self.cache_seen = library::cache_stamp();
+                let left = self.counts()[3];
+                if left > 0 {
+                    self.start_batch(left);
+                }
+                self.stats();
                 if self.entries.is_empty() {
                     self.w.text(
                         CURRENT,
@@ -476,7 +696,14 @@ impl App {
             (PLAY, 0) => self.request(json!({"cmd":"toggle"})),
             (CLEAR, 0) => self.request(json!({"cmd":"clear","monitor":self.device()})),
             (APPLY, 0) | (LIST, LBN_DBLCLK) => {
-                if let Some(e) = self.entries.get(w.index(LIST)) {
+                if let Some(e) = self
+                    .entries
+                    .get(w.index(LIST))
+                    .filter(|e| e.grade() == litewall::compat::Grade::Red)
+                {
+                    let why = e.verdict.reasons.join("; ");
+                    w.text(INFO, &format!("Can't apply this one: {why}"));
+                } else if let Some(e) = self.entries.get(w.index(LIST)) {
                     self.request(json!({"cmd":"set","monitor":self.device(),"path":e.spec,"fit":FITS.get(w.index(FIT)).unwrap_or(&"Cover")}));
                 }
             }
@@ -578,6 +805,10 @@ unsafe fn run() -> Result<()> {
         rates: RATES.to_vec(),
         timeouts,
         last: Instant::now(),
+        cache_seen: None,
+        checking: false,
+        checker: None,
+        batch_from: usize::MAX,
     };
     app.request(json!({"cmd":"status"}));
     SetTimer(Some(h), 1, 500, None);
@@ -609,6 +840,9 @@ unsafe fn run() -> Result<()> {
                 }
             }
             WM_TIMER if m.hwnd == h => {
+                if app.checking {
+                    app.poll_grades();
+                }
                 let secs = app.timeouts.get(w.index(IDLE)).copied().unwrap_or(0);
                 if secs != 0 && app.last.elapsed().as_secs() >= secs {
                     DestroyWindow(h)?;

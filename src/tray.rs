@@ -16,6 +16,7 @@ const ID_PAUSE: usize = 100;
 const ID_RELOAD: usize = 101;
 const ID_QUIT: usize = 102;
 const ID_OPEN_LOG: usize = 103;
+const ID_OPEN_UI: usize = 104;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -23,6 +24,7 @@ pub enum Event {
     Reload,
     Quit,
     OpenLog,
+    OpenUi,
     DisplayChanged,
     ExplorerRestarted,
     SessionLock(bool),
@@ -50,6 +52,9 @@ pub fn set_paused_label(p: bool) {
 unsafe fn show_menu(h: HWND) {
     let Ok(menu) = CreatePopupMenu() else { return };
     let paused = PAUSED_LABEL.with(|l| *l.borrow());
+    let _ = AppendMenuW(menu, MF_STRING, ID_OPEN_UI, w!("Open wallpaper browser"));
+    let _ = SetMenuDefaultItem(menu, ID_OPEN_UI as u32, 0);
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     let _ = AppendMenuW(
         menu,
         MF_STRING,
@@ -79,6 +84,7 @@ unsafe fn show_menu(h: HWND) {
         ID_RELOAD => push(Event::Reload),
         ID_QUIT => push(Event::Quit),
         ID_OPEN_LOG => push(Event::OpenLog),
+        ID_OPEN_UI => push(Event::OpenUi),
         _ => {}
     }
 }
@@ -124,6 +130,29 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         }
         _ => DefWindowProcW(h, msg, wp, lp),
     }
+}
+
+/// Bring the wallpaper browser forward, or start it from next to this executable.
+pub fn open_ui() -> Result<(), String> {
+    unsafe {
+        if let Ok(h) = FindWindowW(w!("LiteWallUI"), PCWSTR::null()) {
+            if !h.is_invalid() {
+                if IsIconic(h).as_bool() {
+                    let _ = ShowWindow(h, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(h);
+                return Ok(());
+            }
+        }
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("litewall-ui.exe");
+    std::process::Command::new(&exe)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("cannot start {}: {e}", exe.display()))
 }
 
 /// Generate a small 32x32 icon at runtime (no resource files needed).

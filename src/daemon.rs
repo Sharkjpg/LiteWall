@@ -909,6 +909,11 @@ impl Daemon {
                     self.handle_ipc(json!({"cmd": "reload"}));
                 }
                 Event::Quit => self.quit = true,
+                Event::OpenUi => {
+                    if let Err(e) = crate::tray::open_ui() {
+                        crate::error!("{e}");
+                    }
+                }
                 Event::OpenLog => {
                     let p = crate::config::log_path();
                     let _ = std::process::Command::new("notepad.exe").arg(p).spawn();

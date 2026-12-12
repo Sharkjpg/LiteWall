@@ -16,8 +16,9 @@ USAGE:
   litewall start | stop            start / stop the background daemon
   litewall snapshot <monitor> <out.png>
   litewall presets [--type video|scene|web|application] [--json]   Wallpaper Engine presets
+  litewall compat [--missing] [--background] [--json]   grade every wallpaper green/yellow/red
   litewall shaders                 compile every stock WE effect, report coverage
-  litewall smoke [--count N | --all | --ids a,b] [--type video|scene] [--settle SECS] [--out DIR]   headless preset smoke test
+  litewall smoke [--count N | --all | --ids a,b] [--type video|scene|preset] [--settle SECS] [--out DIR]   headless preset smoke test
 
 <monitor> = 1..N (left to right), primary, all, or DISPLAYn";
 
@@ -208,7 +209,8 @@ fn run(args: &[String]) -> Result<i32, String> {
             let types: Vec<PresetType> = match flag("--type").as_deref() {
                 Some("video") => vec![PresetType::Video],
                 Some("scene") => vec![PresetType::Scene],
-                _ => vec![PresetType::Video, PresetType::Scene],
+                Some("preset") => vec![PresetType::Preset],
+                _ => vec![PresetType::Video, PresetType::Scene, PresetType::Preset],
             };
             let opts = litewall::smoke::SmokeOpts {
                 count: flag("--count").and_then(|c| c.parse().ok()).unwrap_or(10),
@@ -263,6 +265,67 @@ fn run(args: &[String]) -> Result<i32, String> {
                 }
             }
             println!("shader coverage: {ok}/{} stock effects compile", r.len());
+            Ok(0)
+        }
+        "compat" => {
+            use windows::core::w;
+            use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+            use windows::Win32::System::Threading::{
+                CreateMutexW, GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS,
+            };
+            let background = has("--background");
+            // One check at a time; the UI may ask again while one is running.
+            let _guard = unsafe { CreateMutexW(None, true, w!(r"Local\LiteWallCompatCheck")) };
+            if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+                if background {
+                    return Ok(0);
+                }
+                return Err("a compatibility check is already running".into());
+            }
+            if background {
+                unsafe {
+                    let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+                }
+            }
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(
+                    None,
+                    windows::Win32::System::Com::COINIT_MULTITHREADED,
+                );
+            }
+            let quiet = background || has("--json");
+            let r =
+                litewall::compat::check(has("--missing"), background.then_some(25), |item, v| {
+                    if !quiet {
+                        println!(
+                            "{:<7} {:<48} {}",
+                            v.grade.as_str(),
+                            item.title.chars().take(48).collect::<String>(),
+                            v.summary()
+                        );
+                    }
+                })?;
+            if has("--json") {
+                let cache = litewall::compat::Cache::load();
+                let cfg = litewall::config::Config::load();
+                let all: Vec<Value> = litewall::compat::items(&cfg)
+                    .iter()
+                    .map(|i| {
+                        let v = cache.verdict(i);
+                        json!({"title": i.title, "type": i.kind, "spec": i.spec, "grade": v.grade.as_str(), "reasons": v.reasons})
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&all).unwrap());
+            } else if !background {
+                println!(
+                    "compat: checked {}  green={} yellow={} red={}  cache: {}",
+                    r.checked,
+                    r.counts[0],
+                    r.counts[1],
+                    r.counts[2],
+                    litewall::compat::cache_path().display()
+                );
+            }
             Ok(0)
         }
         "presets" => litewall::we::cli_presets(flag("--type").as_deref(), has("--json")),
