@@ -1,5 +1,8 @@
 # LiteWall — HANDOFF
 
+## VRAM branch — Phase 2
+Delay swapchain creation until first use. Preserve presented frame on pause. After 250 ms release pending sample, video texture, flush/deselect reader and remove transforms, clear scene scratch RTs and context bindings, flush and call IDXGIDevice3::Trim. Seek through preroll to avoid replaying the previous keyframe; time logged to first Present, not scanout. `python tests/video_live.py resume debug` failed before seek fix; afterward 223.74ms at ~3.6s. No audio path. `tests/occlusion_live.ps1 -Profile debug` passed twice (maximized 178.89→120.64 MiB, fullscreen 217.14→143.64 MiB, zero presents and 0% GPU covered). **Target missed**: `python tests/video_live.py trim debug` still fails <50. Isolated probe: empty 15.39, paused 120.64, cleared 90.64 MiB. 30 MiB attributable to retained presented surface; driver/MF residual not resolved. Repeated pause growth already present at base. No guarantee against visible stutter.
+
 ## VRAM branch (238c385) — Phase 1
 Formatting only e2f8874. `python tests/shaders_check.py target/debug/litewall.exe`: originally six stock compiler warnings, now 48/48 with no compiler warnings. Preserve unrelated asset diagnostics (refractnormal, waterflowphase, waterripplenormal absent). Normalize matched HLSL signatures only: fixed-count depth unroll, explicit vector projections and nonnegative pow domains. Water caustics uses the supplied vec4 mask UV; 32 scalar audio varyings now occupy eight float4 registers. 2559267316 and 2956847316 smoke passed with no diagnostics on the targeted passes (hue_shift and gradient_color still warn). No audio runtime implied.
 

@@ -944,6 +944,12 @@ impl Content for SceneContent {
         let _ = &self.vfs;
     }
 
+    fn trim(&mut self) {
+        if !self.playing {
+            self.effects.trim();
+        }
+    }
+
     fn set_playing(&mut self, playing: bool, now: Instant) {
         self.playing = playing;
         if playing {

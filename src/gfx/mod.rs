@@ -117,6 +117,18 @@ pub fn compile(src: &str, name: &str, entry: &str, target: &str) -> Result<Vec<u
 }
 
 impl Gfx {
+    /// Release context-held references before asking the driver to trim caches.
+    pub fn trim(&self) {
+        unsafe {
+            self.ctx.ClearState();
+            self.ctx.Flush();
+            match self.device.cast::<IDXGIDevice3>() {
+                Ok(dxgi) => dxgi.Trim(),
+                Err(e) => crate::warn!("IDXGIDevice3 unavailable: {e}"),
+            }
+        }
+    }
+
     pub fn new() -> Result<Gfx> {
         unsafe {
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))

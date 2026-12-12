@@ -270,7 +270,9 @@ impl VideoPlayer {
             }
             if start > 0 {
                 let pos = pv_i64(start);
-                reader.SetCurrentPosition(&GUID::zeroed(), &pos).ok();
+                reader
+                    .SetCurrentPosition(&GUID::zeroed(), &pos)
+                    .map_err(|e| format!("resume seek: {e}"))?;
             }
             crate::info!(
                 "video {}: codec={} {}x{} @{:.2}fps out={:?} matrix=BT.{} full_range={} duration={:.1}s",
@@ -487,16 +489,29 @@ impl Content for VideoPlayer {
         if !self.playing {
             return Ok(false);
         }
+        let mut now = now;
         if self.reader.is_none() {
-            let pos = self.last_shown - self.loop_offset;
+            // SourceReader seeks to a random access point, not necessarily the requested
+            // frame. Never present preroll. Keep the monotonic timeline over loop wraps.
             let pos = if self.duration > 0 {
-                pos.rem_euclid(self.duration)
+                self.last_shown.rem_euclid(self.duration)
             } else {
-                0
+                (self.last_shown - self.loop_offset).max(0)
             };
-            self.loop_offset = 0;
+            self.loop_offset = self.last_shown - pos;
             self.last_ts = 0;
             self.open_reader(pos)?;
+            let mut pending = self.read_next()?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while pending.disp < self.last_shown {
+                if Instant::now() >= deadline {
+                    return Err("video seek preroll timed out".into());
+                }
+                drop(pending);
+                pending = self.read_next()?;
+            }
+            self.pending = Some(pending);
+            now = Instant::now();
             self.resync = true;
         }
         let mut changed = false;
@@ -589,7 +604,22 @@ impl Content for VideoPlayer {
         if !self.playing && self.reader.is_some() {
             // Drop the decoder + its surface pool; recreated (and seeked) on resume.
             self.pending = None;
-            self.reader = None;
+            self.tex = None;
+            if let Some(r) = self.reader.take() {
+                unsafe {
+                    if let Err(e) = r.reader.Flush(ALL_STREAMS) {
+                        crate::warn!("Flush video: {e}");
+                    }
+                    if let Ok(ex) = r.reader.cast::<IMFSourceReaderEx>() {
+                        if let Err(e) = ex.RemoveAllTransformsForStream(FIRST_VIDEO) {
+                            crate::warn!("Remove video transforms: {e}");
+                        }
+                    }
+                    if let Err(e) = r.reader.SetStreamSelection(ALL_STREAMS, false) {
+                        crate::warn!("Deselect video: {e}");
+                    }
+                }
+            }
             crate::info!("{}: decoder released while paused", self.path.display());
         }
     }

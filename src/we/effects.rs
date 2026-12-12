@@ -123,6 +123,11 @@ pub fn is_custom_layer_shader(shader: &str) -> bool {
 }
 
 impl EffectStack {
+    pub fn trim(&mut self) {
+        self.pool.clear();
+        self.screen_copy = None;
+    }
+
     fn empty(gfx: &Gfx) -> EffectStack {
         let white = gfx
             .texture_rgba(1, 1, &[255, 255, 255, 255], false)

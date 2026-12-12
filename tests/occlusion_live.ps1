@@ -91,7 +91,12 @@ try {
     $b0 = $a.presents; Start-Sleep -Seconds 1; $b1 = (Primary).presents
     Check "plays while uncovered" (($b1 - $b0) -gt 30) "presents/s=$($b1 - $b0)"
 
+    function DedicatedMiB {
+        $counter = Get-Counter -Counter "\GPU Process Memory(pid_$($p.Id)_*)\Dedicated Usage" -ErrorAction Stop
+        return ($counter.CounterSamples | Measure-Object CookedValue -Sum).Sum / 1MB
+    }
     foreach ($mode in @("maximized", "borderless-fullscreen")) {
+        $activeVRAM = DedicatedMiB
         $formScript = @"
     Add-Type -AssemblyName System.Windows.Forms
     `$f = New-Object System.Windows.Forms.Form
@@ -102,7 +107,7 @@ try {
     `$f.Location = `$s.Bounds.Location
     if ('$mode' -eq 'maximized') { `$f.WindowState = 'Maximized' } else { `$f.FormBorderStyle = 'None'; `$f.Bounds = `$s.Bounds; `$f.TopMost = `$true }
     `$t = New-Object System.Windows.Forms.Timer
-    `$t.Interval = 5000
+    `$t.Interval = 7500
     `$t.Add_Tick({ `$f.Close() })
     `$t.Start()
     [System.Windows.Forms.Application]::Run(`$f)
@@ -127,8 +132,12 @@ try {
             $sum = ($g.CounterSamples | Measure-Object CookedValue -Sum).Sum
             Check "$mode : GPU idle" ($sum -lt 0.5) ("GPU engine sum={0:N2}%" -f $sum)
         } catch { Write-Host "SKIP  GPU counter unavailable" }
+        $pausedVRAM = DedicatedMiB
+        Check "$mode : decoder released" ($m.content -like '*decoder released*' -and !$m.playing) $m.content
+        Check "$mode : VRAM drops" ($pausedVRAM -lt $activeVRAM) ("{0:N2} -> {1:N2} MiB" -f $activeVRAM,$pausedVRAM)
         if (!$fp.WaitForExit(10000)) { throw "test window timeout" }
         Start-Sleep -Milliseconds 700
+        Check "$mode : timestamp preserved" ((Primary).position_ms -ge $m.position_ms - 20) "paused at $($m.position_ms) ms"
         $d0 = (Primary).presents; Start-Sleep -Seconds 1; $d1 = (Primary).presents
         Check "$mode closed: playback resumed" (($d1 - $d0) -gt 30) "presents/s=$($d1 - $d0)"
     }
