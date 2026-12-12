@@ -1,6 +1,6 @@
 # LiteWall — HANDOFF
 
-_Last updated: fidelity pass + v0.2.0 release._
+_Audit worktree: audit/parity-efficiency, base f2c6a8d. See Phase 4 results for the latest measured state. Historical release notes follow the audit._
 
 ## Audit branch — Phase 1, baseline f2c6a8d (historical entries below are not acceptance tests)
 
@@ -55,7 +55,26 @@ Same command and units as above. CLI midpoint timing, sample validity, endpoint 
 
 Per-pass uniforms persist instead of deep cloning. Refresh dynamic values, including dimensions per target, in place; keep authored defaults. Eight active SRV/sampler slots now use stack arrays. `cargo test --offline --lib globals_reuse_storage` failed on replaced storage before, passed after with changed time, width, texel size and unchanged authored alpha. 73 debug tests passed, 5 opt-in. No performance claim until measurement. MF decoder array (12 slices in video.log) still uses one GPU copy; no CPU readback in normal playback. No format/color conversion substitution. Other hot allocations, independent caps, strict zero-copy, long-run leaks and official parity remain open.
 
-## Current stage
+### Phase 4 — release checks
+
+`cargo build --release --locked --offline` passed (unused Reader.format); `cargo test --release --locked --offline -- --include-ignored` 78 passed, zero ignored. `cargo clippy --offline --locked --release --all-targets --message-format=short` exited 0 (21 library, 27 test incl. duplicates; no new warning signatures); `cargo fmt --check` still fails as at baseline. `git diff --check f2c6a8d` clean. Logs under target/audit. `litewall shaders` 48/48, six previously silent warnings: depthparallax X3570, fluidsimulation_clear/lightshafts/pulse X3571, shimmer X3206 twice. Live parallax 9.38 mean difference. Occlusion refused twice (primary already maximized); after user uncovered it, both cases passed, 0 presents/0.00% GPU and 61/63 presents on resume. Full smoke then matched benchmark queued separately to avoid GPU contention.
+
+### Phase 4 results — scoped build, not a parity or speed certification
+
+`powershell -NoProfile -File bench/audit.ps1 before 12` and `after 12`, raw before-32220 → after-14456. Same inputs, sample counts, monitor coverage and midpoint timing. Harness subsequently rejects locked/inactive cases and uses direct isolated pipe assignment; verified original snapshots against conditions. Guard tests passed; live test repeated via pipe passed. Excluded partial after-5792: 3s pre-assignment status timeout during video startup (3523ms resync). Raised only the pre-assignment timeout to 10s and repeated **all** cases. Both multi logs show dropped frames at startup. Two covered monitors, not one. AMD codec counter is shared-purpose. Times below are throughput reciprocals, not frame latency/percentiles.
+
+| Workload | Machine CPU % | 3D % | Codec % | WS MiB | VRAM MiB | FPS 1/2/3 | Mean ms primary |
+|---|---:|---:|---:|---:|---:|---|---:|
+| video | 0.435 → 0.377 | 1.529 → 1.602 | 12.145 → 12.090 | 16.156 → 15.937 | 177.391 | [0, 60.016, 0] → [0, 59.978, 0] | 16.66 → 16.67 |
+| paused | 0.005 → 0.011 | 0.000 | 0.035 → 0.033 | 3.277 → 3.219 | 120.641 | [0, 0, 0] | — |
+| scene | 0.219 → 0.070 | 8.431 → 9.072 | 0.000 | 8.706 → 8.773 | 193.894 | [0, 30.098, 0] → [0, 29.998, 0] | 33.22 → 33.34 |
+| multi | 0.155 → 0.284 | 1.373 → 1.505 | 11.816 → 11.782 | 17.081 → 17.182 | 258.148 → 258.398 | [0, 59.993, 0] → [0, 60.026, 0] | 16.67 → 16.66 |
+
+Single short runs: less CPU on primary scene/video, higher 3D usage and multi CPU. No net efficiency claim. Check startup stalls and repeat controlled A/B with one side uncovered and an actual presentation trace before accepting.
+
+`litewall smoke --all --settle 2` matched all 192 IDs/statuses (180 OK, 12 errors, 0 panics). 52/180 RGB frames identical to **LiteWall baseline**, not official WE; animations and mouse were not synchronized. `target/audit/after.stderr`: X3571 ×56, X3206 ×16, X3570 ×5, X3078 and X4008 ×1 each (constellation variable shadow/divide by zero). Remaining errors X3018 water_caustics, X4571 oscilloscope twice. Frame builder no longer reported, not proven fixed. Inspect 3299228616 language/clock groups (79→10 layers, largest RGB change; author preview thumbnail MAE 46.5→29.9), 3122339805 Pixels (24.5→25.0), 3397664520, 3669800784, 3713073223, and 2385178420 CRT; previews are not acceptance tests. Also compare Hyper Beast lens flare, Shimmering Particles, Eagle Flag, Helldivers 2 and Oblivion. No live official WE frame captures; unresolved requirements remain as listed above. No integration into concurrently edited main or Steam installation.
+
+## Historical stage (v0.2.0)
 **Stages 1–3 + Stage 4 step 11 (particles) DONE, plus a full fidelity pass. Pushed; release
 v0.2.0 (`LiteWall-v0.2.0-win64.zip`) on GitHub.** Next: step 12 WASAPI loopback audio FFT,
 then SceneScript (QuickJS), then opt-in WebView2.
