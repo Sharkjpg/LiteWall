@@ -42,6 +42,15 @@ Same command and units as above. CLI midpoint timing, sample validity, endpoint 
 | scene | 0.219 | 8.431 | 0.000 | 8.706 | 193.894 | [0, 30.098, 0] | 33.22 |
 | multi | 0.155 | 1.373 | 11.816 | 17.081 | 258.148 | [0, 59.993, 0] | 16.67 |
 
+### Phase 2 scoped parity pass (not full WE equivalence)
+
+72 debug library tests passed, 5 opt-in. Each regression failed before its fix. Manual WE comparison protocol: same preset/defaults, monitor, DPI, time and cursor; compare full-resolution frames, not previews.
+- 4f0c7f6: sweep beyond both edges onto adjacent displays; camera motion no longer stops at the boundary. Smoothing scale and influence still require measurement.
+- 63a0268: hide a grandparent locator; child particles/images should disappear, visible sibling unchanged. Test forward references and cycles. Static visibility only.
+- 0b05c37: on a private scene copy compare invalid bool, NaN, overflow and bad vector components with omitted/default fields. Other parsers not exhaustively covered.
+- 8bbdb3a: full D3D compiler diagnostics now retained, including successful builds.
+- cda51a2: 2385178420 CRT scanline pass no longer collides with built-in mod. 20→21 active effects in smoke; compare scanline spacing, intensity and movement. Clock still unsupported; pulse/tint X3571 warnings. Remaining Phase 1 gaps are open, no official pixel-level sign-off.
+
 ## Current stage
 **Stages 1–3 + Stage 4 step 11 (particles) DONE, plus a full fidelity pass. Pushed; release
 v0.2.0 (`LiteWall-v0.2.0-win64.zip`) on GitHub.** Next: step 12 WASAPI loopback audio FFT,
