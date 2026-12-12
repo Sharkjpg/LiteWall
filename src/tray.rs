@@ -50,7 +50,12 @@ pub fn set_paused_label(p: bool) {
 unsafe fn show_menu(h: HWND) {
     let Ok(menu) = CreatePopupMenu() else { return };
     let paused = PAUSED_LABEL.with(|l| *l.borrow());
-    let _ = AppendMenuW(menu, MF_STRING, ID_PAUSE, if paused { w!("Resume") } else { w!("Pause") });
+    let _ = AppendMenuW(
+        menu,
+        MF_STRING,
+        ID_PAUSE,
+        if paused { w!("Resume") } else { w!("Pause") },
+    );
     let _ = AppendMenuW(menu, MF_STRING, ID_RELOAD, w!("Reload"));
     let _ = AppendMenuW(menu, MF_STRING, ID_OPEN_LOG, w!("Open log"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -58,7 +63,15 @@ unsafe fn show_menu(h: HWND) {
     let mut pt = POINT::default();
     let _ = GetCursorPos(&mut pt);
     let _ = SetForegroundWindow(h);
-    let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), h, None);
+    let cmd = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+        pt.x,
+        pt.y,
+        Some(0),
+        h,
+        None,
+    );
     let _ = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
     let _ = DestroyMenu(menu);
     match cmd.0 as usize {
@@ -121,11 +134,22 @@ unsafe fn make_icon() -> HICON {
         for x in 0..S {
             let (fx, fy) = (x as f32 - 15.5, y as f32 - 15.5);
             let r = (fx * fx + fy * fy).sqrt();
-            let a: u32 = if r < 14.5 { 255 } else if r < 15.5 { 128 } else { 0 };
+            let a: u32 = if r < 14.5 {
+                255
+            } else if r < 15.5 {
+                128
+            } else {
+                0
+            };
             // Teal disc with a lighter "horizon" band.
             let band = y > 14 && y < 20;
-            let (rr, gg, bb) = if band { (120u32, 230u32, 210u32) } else { (20u32, 150 + (y as u32 * 2), 160u32) };
-            color[(y * S + x) as usize] = (a << 24) | ((rr * a / 255) << 16) | ((gg * a / 255) << 8) | (bb * a / 255);
+            let (rr, gg, bb) = if band {
+                (120u32, 230u32, 210u32)
+            } else {
+                (20u32, 150 + (y as u32 * 2), 160u32)
+            };
+            color[(y * S + x) as usize] =
+                (a << 24) | ((rr * a / 255) << 16) | ((gg * a / 255) << 8) | (bb * a / 255);
         }
     }
     let bmi = BITMAPINFO {
@@ -146,8 +170,15 @@ unsafe fn make_icon() -> HICON {
     };
     std::ptr::copy_nonoverlapping(color.as_ptr(), bits as *mut u32, color.len());
     let mask = CreateBitmap(S, S, 1, 1, None);
-    let ii = ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: hbm };
-    let icon = CreateIconIndirect(&ii).unwrap_or_else(|_| LoadIconW(None, IDI_APPLICATION).unwrap_or_default());
+    let ii = ICONINFO {
+        fIcon: true.into(),
+        xHotspot: 0,
+        yHotspot: 0,
+        hbmMask: mask,
+        hbmColor: hbm,
+    };
+    let icon = CreateIconIndirect(&ii)
+        .unwrap_or_else(|_| LoadIconW(None, IDI_APPLICATION).unwrap_or_default());
     let _ = DeleteObject(hbm.into());
     let _ = DeleteObject(mask.into());
     icon
@@ -171,7 +202,8 @@ impl Tray {
                 ..Default::default()
             };
             RegisterClassExW(&wc);
-            TASKBAR_CREATED.with(|t| *t.borrow_mut() = RegisterWindowMessageW(w!("TaskbarCreated")));
+            TASKBAR_CREATED
+                .with(|t| *t.borrow_mut() = RegisterWindowMessageW(w!("TaskbarCreated")));
             // A real (hidden) top-level window: message-only windows miss broadcasts like
             // TaskbarCreated and WM_DISPLAYCHANGE.
             let hwnd = CreateWindowExW(
@@ -201,7 +233,11 @@ impl Tray {
             };
             let tip: Vec<u16> = "LiteWall".encode_utf16().collect();
             nid.szTip[..tip.len()].copy_from_slice(&tip);
-            let mut t = Tray { hwnd, nid, icon_added: false };
+            let mut t = Tray {
+                hwnd,
+                nid,
+                icon_added: false,
+            };
             if show_icon {
                 t.add_icon();
             }

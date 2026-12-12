@@ -36,7 +36,10 @@ pub fn start_daemon() -> Result<(), String> {
             return Ok(());
         }
     }
-    Err(format!("daemon did not come up; see {}", crate::config::log_path().display()))
+    Err(format!(
+        "daemon did not come up; see {}",
+        crate::config::log_path().display()
+    ))
 }
 
 pub fn pipe_name() -> String {
@@ -48,7 +51,11 @@ pub fn request(req: &Value) -> std::io::Result<Value> {
     let name = pipe_name();
     let mut last_err = None;
     for _ in 0..20 {
-        match std::fs::OpenOptions::new().read(true).write(true).open(&name) {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&name)
+        {
             Ok(mut f) => {
                 let mut line = serde_json::to_string(req).unwrap();
                 line.push('\n');
@@ -63,7 +70,9 @@ pub fn request(req: &Value) -> std::io::Result<Value> {
             Err(e) => {
                 // ERROR_PIPE_BUSY (231): another client is mid-request; ERROR_FILE_NOT_FOUND (2)
                 // can happen in the instant between two server instances. Retry briefly.
-                if e.raw_os_error() == Some(231) || (e.raw_os_error() == Some(2) && last_err.is_none()) {
+                if e.raw_os_error() == Some(231)
+                    || (e.raw_os_error() == Some(2) && last_err.is_none())
+                {
                     std::thread::sleep(std::time::Duration::from_millis(25));
                     last_err = Some(e);
                     continue;
@@ -82,8 +91,12 @@ where
     F: Fn(Value) -> Value + Send + 'static,
 {
     use windows::core::HSTRING;
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
-    use windows::Win32::Storage::FileSystem::{FlushFileBuffers, ReadFile, WriteFile, PIPE_ACCESS_DUPLEX};
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE,
+    };
+    use windows::Win32::Storage::FileSystem::{
+        FlushFileBuffers, ReadFile, WriteFile, PIPE_ACCESS_DUPLEX,
+    };
     use windows::Win32::System::Pipes::*;
 
     let name = HSTRING::from(pipe_name());
@@ -110,47 +123,53 @@ where
         .spawn(move || {
             let mut next = windows::Win32::Foundation::HANDLE(first as *mut _);
             loop {
-            let h = next;
-            if h == INVALID_HANDLE_VALUE {
-                crate::error!("CreateNamedPipe failed: {:?}", unsafe { GetLastError() });
-                std::thread::sleep(std::time::Duration::from_secs(1));
+                let h = next;
+                if h == INVALID_HANDLE_VALUE {
+                    crate::error!("CreateNamedPipe failed: {:?}", unsafe { GetLastError() });
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    next = create();
+                    continue;
+                }
+                let connected = unsafe { ConnectNamedPipe(h, None) }.is_ok()
+                    || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+                // Have the next instance listening before we answer, so clients never see
+                // "pipe not found" between requests.
                 next = create();
-                continue;
-            }
-            let connected = unsafe { ConnectNamedPipe(h, None) }.is_ok()
-                || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
-            // Have the next instance listening before we answer, so clients never see
-            // "pipe not found" between requests.
-            next = create();
-            if connected {
-                let mut buf = Vec::with_capacity(1024);
-                let mut chunk = [0u8; 1024];
-                loop {
-                    let mut n = 0u32;
-                    if unsafe { ReadFile(h, Some(&mut chunk), Some(&mut n), None) }.is_err() || n == 0 {
-                        break;
+                if connected {
+                    let mut buf = Vec::with_capacity(1024);
+                    let mut chunk = [0u8; 1024];
+                    loop {
+                        let mut n = 0u32;
+                        if unsafe { ReadFile(h, Some(&mut chunk), Some(&mut n), None) }.is_err()
+                            || n == 0
+                        {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..n as usize]);
+                        if buf.contains(&b'\n') || buf.len() > 1 << 20 {
+                            break;
+                        }
                     }
-                    buf.extend_from_slice(&chunk[..n as usize]);
-                    if buf.contains(&b'\n') || buf.len() > 1 << 20 {
-                        break;
+                    let resp = match serde_json::from_slice::<Value>(
+                        buf.split(|&b| b == b'\n').next().unwrap_or(&[]),
+                    ) {
+                        Ok(req) => handler(req),
+                        Err(e) => {
+                            serde_json::json!({"ok": false, "msg": format!("bad request: {e}")})
+                        }
+                    };
+                    let mut out = serde_json::to_vec(&resp).unwrap();
+                    out.push(b'\n');
+                    let mut w = 0u32;
+                    unsafe {
+                        let _ = WriteFile(h, Some(&out), Some(&mut w), None);
+                        let _ = FlushFileBuffers(h);
+                        let _ = DisconnectNamedPipe(h);
                     }
                 }
-                let resp = match serde_json::from_slice::<Value>(buf.split(|&b| b == b'\n').next().unwrap_or(&[])) {
-                    Ok(req) => handler(req),
-                    Err(e) => serde_json::json!({"ok": false, "msg": format!("bad request: {e}")}),
-                };
-                let mut out = serde_json::to_vec(&resp).unwrap();
-                out.push(b'\n');
-                let mut w = 0u32;
                 unsafe {
-                    let _ = WriteFile(h, Some(&out), Some(&mut w), None);
-                    let _ = FlushFileBuffers(h);
-                    let _ = DisconnectNamedPipe(h);
+                    let _ = CloseHandle(h);
                 }
-            }
-            unsafe {
-                let _ = CloseHandle(h);
-            }
             }
         })?;
     Ok(())

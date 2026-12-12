@@ -57,7 +57,12 @@ fn bc_format(f: TexFormat) -> Option<DXGI_FORMAT> {
     }
 }
 
-fn upload_bc(gfx: &Gfx, fmt: DXGI_FORMAT, mips: &[tex::Mip], bytes_per_block: u32) -> Result<ID3D11ShaderResourceView, String> {
+fn upload_bc(
+    gfx: &Gfx,
+    fmt: DXGI_FORMAT,
+    mips: &[tex::Mip],
+    bytes_per_block: u32,
+) -> Result<ID3D11ShaderResourceView, String> {
     let (w, h) = (mips[0].width, mips[0].height);
     let init: Vec<D3D11_SUBRESOURCE_DATA> = mips
         .iter()
@@ -73,22 +78,38 @@ fn upload_bc(gfx: &Gfx, fmt: DXGI_FORMAT, mips: &[tex::Mip], bytes_per_block: u3
         MipLevels: mips.len() as u32,
         ArraySize: 1,
         Format: fmt,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Usage: D3D11_USAGE_IMMUTABLE,
         BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
         CPUAccessFlags: 0,
         MiscFlags: 0,
     };
     let mut t = None;
-    unsafe { gfx.device.CreateTexture2D(&desc, Some(init.as_ptr()), Some(&mut t)) }.map_err(|e| format!("CreateTexture2D(BC): {e}"))?;
+    unsafe {
+        gfx.device
+            .CreateTexture2D(&desc, Some(init.as_ptr()), Some(&mut t))
+    }
+    .map_err(|e| format!("CreateTexture2D(BC): {e}"))?;
     let t = t.unwrap();
     let sd = D3D11_SHADER_RESOURCE_VIEW_DESC {
         Format: fmt,
         ViewDimension: D3D_SRV_DIMENSION_TEXTURE2D,
-        Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: mips.len() as u32 } },
+        Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2D: D3D11_TEX2D_SRV {
+                MostDetailedMip: 0,
+                MipLevels: mips.len() as u32,
+            },
+        },
     };
     let mut v = None;
-    unsafe { gfx.device.CreateShaderResourceView(&t, Some(&sd), Some(&mut v)) }.map_err(|e| format!("SRV(BC): {e}"))?;
+    unsafe {
+        gfx.device
+            .CreateShaderResourceView(&t, Some(&sd), Some(&mut v))
+    }
+    .map_err(|e| format!("SRV(BC): {e}"))?;
     Ok(v.unwrap())
 }
 
@@ -105,11 +126,19 @@ fn mip_chain_ok(mips: &[tex::Mip]) -> bool {
     true
 }
 
-fn upload_rgba_chain(gfx: &Gfx, mips: &[tex::Mip], levels: &[Vec<u8>]) -> Result<ID3D11ShaderResourceView, String> {
+fn upload_rgba_chain(
+    gfx: &Gfx,
+    mips: &[tex::Mip],
+    levels: &[Vec<u8>],
+) -> Result<ID3D11ShaderResourceView, String> {
     let init: Vec<D3D11_SUBRESOURCE_DATA> = mips
         .iter()
         .zip(levels)
-        .map(|(m, d)| D3D11_SUBRESOURCE_DATA { pSysMem: d.as_ptr() as *const _, SysMemPitch: m.width * 4, SysMemSlicePitch: 0 })
+        .map(|(m, d)| D3D11_SUBRESOURCE_DATA {
+            pSysMem: d.as_ptr() as *const _,
+            SysMemPitch: m.width * 4,
+            SysMemSlicePitch: 0,
+        })
         .collect();
     let desc = D3D11_TEXTURE2D_DESC {
         Width: mips[0].width,
@@ -117,14 +146,21 @@ fn upload_rgba_chain(gfx: &Gfx, mips: &[tex::Mip], levels: &[Vec<u8>]) -> Result
         MipLevels: levels.len() as u32,
         ArraySize: 1,
         Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Usage: D3D11_USAGE_IMMUTABLE,
         BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
         CPUAccessFlags: 0,
         MiscFlags: 0,
     };
     let mut t = None;
-    unsafe { gfx.device.CreateTexture2D(&desc, Some(init.as_ptr()), Some(&mut t)) }.map_err(|e| format!("CreateTexture2D(rgba chain): {e}"))?;
+    unsafe {
+        gfx.device
+            .CreateTexture2D(&desc, Some(init.as_ptr()), Some(&mut t))
+    }
+    .map_err(|e| format!("CreateTexture2D(rgba chain): {e}"))?;
     gfx.srv(&t.unwrap(), DXGI_FORMAT_R8G8B8A8_UNORM)
 }
 
@@ -136,7 +172,8 @@ fn bc_chain_ok(fmt: TexFormat, mips: &[tex::Mip]) -> bool {
     let mut w = mips[0].width;
     let mut h = mips[0].height;
     for m in mips {
-        if m.width != w || m.height != h || m.data.len() < fmt.mip_bytes(w, h).unwrap_or(usize::MAX) {
+        if m.width != w || m.height != h || m.data.len() < fmt.mip_bytes(w, h).unwrap_or(usize::MAX)
+        {
             return false;
         }
         w = (w / 2).max(1);
@@ -156,7 +193,9 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
     for img in &t.images {
         let Some(m0) = img.first() else { continue };
         let srv = if t.is_encoded() {
-            let dec = image::load_from_memory(&m0.data).map_err(|e| format!("embedded image: {e}"))?.into_rgba8();
+            let dec = image::load_from_memory(&m0.data)
+                .map_err(|e| format!("embedded image: {e}"))?
+                .into_rgba8();
             let (w, h) = dec.dimensions();
             w0 = w;
             h0 = h;
@@ -164,7 +203,12 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
         } else if let (Some(f), true) = (bc_format(t.format), bc_chain_ok(t.format, img)) {
             w0 = m0.width;
             h0 = m0.height;
-            upload_bc(gfx, f, img, if t.format == TexFormat::Dxt1 { 8 } else { 16 })?
+            upload_bc(
+                gfx,
+                f,
+                img,
+                if t.format == TexFormat::Dxt1 { 8 } else { 16 },
+            )?
         } else if t.format.is_block_compressed() {
             let rgba = tex::decode_bc(t.format, m0.width, m0.height, &m0.data)?;
             w0 = m0.width;
@@ -175,11 +219,19 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
             h0 = m0.height;
             // Use the file's own mip chain as an IMMUTABLE texture: no GenerateMips, no
             // render-target flag (which made drivers keep extra backing memory).
-            let chain: Option<Vec<Vec<u8>>> = mip_chain_ok(img).then(|| img.iter().map(|m| t.mip_to_rgba(m)).collect::<Option<Vec<_>>>()).flatten();
+            let chain: Option<Vec<Vec<u8>>> = mip_chain_ok(img)
+                .then(|| {
+                    img.iter()
+                        .map(|m| t.mip_to_rgba(m))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .flatten();
             match chain {
                 Some(levels) if levels.len() > 1 => upload_rgba_chain(gfx, img, &levels)?,
                 _ => {
-                    let rgba = t.mip_to_rgba(m0).ok_or_else(|| format!("unsupported texture format {:?}", t.format))?;
+                    let rgba = t
+                        .mip_to_rgba(m0)
+                        .ok_or_else(|| format!("unsupported texture format {:?}", t.format))?;
                     gfx.texture_rgba(m0.width, m0.height, &rgba, true)?.1
                 }
             }
@@ -192,9 +244,22 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
     }
     // For encoded images the decoded size is the "texture" size; the header image size is
     // the visible portion of it.
-    let (tw, th) = if t.is_encoded() { (w0.max(1), h0.max(1)) } else { (t.tex_width.max(1), t.tex_height.max(1)) };
-    let uv = [0.0, 0.0, (t.image_width as f32 / tw as f32).clamp(0.0, 1.0), (t.image_height as f32 / th as f32).clamp(0.0, 1.0)];
-    let uv = if t.image_width == 0 { [0.0, 0.0, 1.0, 1.0] } else { uv };
+    let (tw, th) = if t.is_encoded() {
+        (w0.max(1), h0.max(1))
+    } else {
+        (t.tex_width.max(1), t.tex_height.max(1))
+    };
+    let uv = [
+        0.0,
+        0.0,
+        (t.image_width as f32 / tw as f32).clamp(0.0, 1.0),
+        (t.image_height as f32 / th as f32).clamp(0.0, 1.0),
+    ];
+    let uv = if t.image_width == 0 {
+        [0.0, 0.0, 1.0, 1.0]
+    } else {
+        uv
+    };
     // Sprite-sheet frame rectangles are in pixels of the stored atlas (the first mip), which can
     // be larger than the header's texture size (e.g. 480x270 GIF frames packed into 2048x2048).
     let frames: Vec<SpriteUv> = t
@@ -202,8 +267,20 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
         .iter()
         .map(|f| {
             let image = (f.image as usize).min(srvs.len() - 1);
-            let (aw, ah) = page_sizes.get(image).copied().unwrap_or((tw as f32, th as f32));
-            SpriteUv { image, uv: [f.x / aw, f.y / ah, (f.x + f.width) / aw, (f.y + f.height) / ah], frametime: f.frametime.max(1.0 / 240.0) }
+            let (aw, ah) = page_sizes
+                .get(image)
+                .copied()
+                .unwrap_or((tw as f32, th as f32));
+            SpriteUv {
+                image,
+                uv: [
+                    f.x / aw,
+                    f.y / ah,
+                    (f.x + f.width) / aw,
+                    (f.y + f.height) / ah,
+                ],
+                frametime: f.frametime.max(1.0 / 240.0),
+            }
         })
         .collect();
     let total = frames.iter().map(|f| f.frametime).sum();
@@ -235,8 +312,8 @@ pub fn texture_path(name: &str) -> String {
 /// the scene size when the cursor is at a monitor edge.
 pub fn parallax_from(c: (f32, f32), rect: [i32; 4], amount: f32, w: f32, h: f32) -> (f32, f32) {
     let [l, tp, r, b] = rect;
-    let u = ((c.0 - l as f32) / (r - l).max(1) as f32).clamp(0.0, 1.0) - 0.5;
-    let v = ((c.1 - tp as f32) / (b - tp).max(1) as f32).clamp(0.0, 1.0) - 0.5;
+    let u = (c.0 - l as f32) / (r - l).max(1) as f32 - 0.5;
+    let v = (c.1 - tp as f32) / (b - tp).max(1) as f32 - 0.5;
     let a = amount * 0.1;
     (-u * a * w, v * a * h)
 }
@@ -247,19 +324,39 @@ mod tests {
     #[test]
     fn parallax_math() {
         let r = [0, 0, 2560, 1440];
-        assert_eq!(parallax_from((1280.0, 720.0), r, 1.0, 1920.0, 1080.0), (0.0, 0.0));
+        assert_eq!(
+            parallax_from((1280.0, 720.0), r, 1.0, 1920.0, 1080.0),
+            (0.0, 0.0)
+        );
         let (x, y) = parallax_from((2560.0, 0.0), r, 1.0, 1920.0, 1080.0);
         // cursor top-right → layers shift left and down (against the cursor; scene y is up)
-        assert!((x + 96.0).abs() < 1e-3 && (y + 54.0).abs() < 1e-3, "{x},{y}");
-        // Cursor on another monitor clamps to the edge.
-        assert_eq!(parallax_from((-500.0, 720.0), r, 0.5, 1000.0, 1000.0), (25.0, 0.0));
+        assert!(
+            (x + 96.0).abs() < 1e-3 && (y + 54.0).abs() < 1e-3,
+            "{x},{y}"
+        );
+        // Half a monitor outside the left edge must not saturate there.
+        assert_eq!(
+            parallax_from((-1280.0, 720.0), r, 0.5, 1000.0, 1000.0),
+            (50.0, 0.0)
+        );
+        let portrait = [2560, -960, 3640, 960];
+        assert_eq!(
+            parallax_from((3100.0, 1920.0), portrait, 1.0, 100.0, 100.0),
+            (0.0, 10.0)
+        );
     }
 }
 
 fn target_size(t: &DrawTarget) -> (u32, u32) {
     unsafe {
-        let Ok(res) = t.rtv.GetResource() else { return (t.w, t.h) };
-        let Ok(tex) = windows::core::Interface::cast::<windows::Win32::Graphics::Direct3D11::ID3D11Texture2D>(&res) else { return (t.w, t.h) };
+        let Ok(res) = t.rtv.GetResource() else {
+            return (t.w, t.h);
+        };
+        let Ok(tex) = windows::core::Interface::cast::<
+            windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+        >(&res) else {
+            return (t.w, t.h);
+        };
         let mut d = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC::default();
         tex.GetDesc(&mut d);
         (d.Width, d.Height)
@@ -267,7 +364,8 @@ fn target_size(t: &DrawTarget) -> (u32, u32) {
 }
 
 fn fn_wants_mouse(d: &super::particles::SystemDesc) -> bool {
-    d.control_points.iter().any(|c| c.follow_mouse) || d.children.iter().any(|c| fn_wants_mouse(&c.desc))
+    d.control_points.iter().any(|c| c.follow_mouse)
+        || d.children.iter().any(|c| fn_wants_mouse(&c.desc))
 }
 
 pub struct SceneContent {
@@ -302,7 +400,13 @@ struct ParticleLayer {
 }
 
 impl SceneContent {
-    pub fn load(gfx: &Gfx, title: &str, desc: SceneDesc, vfs: Vfs, fps: u32) -> Result<SceneContent, String> {
+    pub fn load(
+        gfx: &Gfx,
+        title: &str,
+        desc: SceneDesc,
+        vfs: Vfs,
+        fps: u32,
+    ) -> Result<SceneContent, String> {
         let (_, white) = gfx.texture_rgba(1, 1, &[255, 255, 255, 255], false)?;
         let mut textures: HashMap<String, Option<GpuTex>> = HashMap::new();
         let mut warnings: Vec<String> = desc.skipped.clone();
@@ -340,7 +444,10 @@ impl SceneContent {
                 }
             }
             if l.puppet {
-                warnings.push(format!("#{} '{}': puppet warp animation not supported (drawn static)", l.id, l.name));
+                warnings.push(format!(
+                    "#{} '{}': puppet warp animation not supported (drawn static)",
+                    l.id, l.name
+                ));
             }
         }
         // Particle systems.
@@ -352,23 +459,44 @@ impl SceneContent {
             }
             let Some(pf) = &l.particle else { continue };
             let load = |p: &str| vfs.read_json(p).ok();
-            let parsed = vfs.read_json(pf).and_then(|v| super::particles::parse_system(&v, &load, 0));
+            let parsed = vfs
+                .read_json(pf)
+                .and_then(|v| super::particles::parse_system(&v, &load, 0));
             match parsed {
                 Ok(d) => {
                     for u in &d.unsupported {
                         warnings.push(format!("#{} '{}': particles: {u} ignored", l.id, l.name));
                     }
-                    let node = super::particle_gpu::RenderNode::build(gfx, &vfs, &d, &mut tex_cache, &mut warnings, &desc.user_props);
+                    let node = super::particle_gpu::RenderNode::build(
+                        gfx,
+                        &vfs,
+                        &d,
+                        &mut tex_cache,
+                        &mut warnings,
+                        &desc.user_props,
+                    );
                     let wants_mouse = fn_wants_mouse(&d);
                     let start = d.starttime;
-                    let mut sim = super::particles::Sim::new(d, super::particles::Overrides::parse(&l.instance_override), l.id as u64);
+                    let mut sim = super::particles::Sim::new(
+                        d,
+                        super::particles::Overrides::parse(&l.instance_override),
+                        l.id as u64,
+                    );
                     if start > 0.0 {
                         sim.prewarm(start);
                     }
-                    particles.push(ParticleLayer { id: l.id, sim, node, last_m: None, wants_mouse });
+                    particles.push(ParticleLayer {
+                        id: l.id,
+                        sim,
+                        node,
+                        last_m: None,
+                        wants_mouse,
+                    });
                     drawn += 1;
                 }
-                Err(e) => warnings.push(format!("#{} '{}': particle system {pf}: {e}", l.id, l.name)),
+                Err(e) => {
+                    warnings.push(format!("#{} '{}': particle system {pf}: {e}", l.id, l.name))
+                }
             }
         }
         let particle_gpu = if particles.is_empty() {
@@ -384,11 +512,18 @@ impl SceneContent {
             }
         };
         if drawn == 0 {
-            return Err(format!("scene '{title}' has no drawable layers ({} skipped)", warnings.len()));
+            return Err(format!(
+                "scene '{title}' has no drawable layers ({} skipped)",
+                warnings.len()
+            ));
         }
         let effects = super::effects::EffectStack::build(gfx, &desc, &vfs, &mut warnings);
         let has_anims = desc.layers.iter().any(|l| !l.anims.is_empty());
-        let animated = textures.values().flatten().any(|t| !t.frames.is_empty()) || effects.animated() || desc.camera_shake || !particles.is_empty() || has_anims;
+        let animated = textures.values().flatten().any(|t| !t.frames.is_empty())
+            || effects.animated()
+            || desc.camera_shake
+            || !particles.is_empty()
+            || has_anims;
         for w in &warnings {
             crate::warn!("scene '{title}': {w}");
         }
@@ -417,25 +552,55 @@ impl SceneContent {
 
     /// Affine from scene NDC to target NDC for the requested fit.
     fn fit_affine(&self, t: &DrawTarget) -> Affine {
-        let pl = fit::place(t.fit, self.desc.width as u32, self.desc.height as u32, t.w, t.h);
+        let pl = fit::place(
+            t.fit,
+            self.desc.width as u32,
+            self.desc.height as u32,
+            t.w,
+            t.h,
+        );
         let [u0, v0, u1, v1] = pl.uv;
         let [x0, y0, x1, y1] = pl.ndc;
         let (du, dv) = ((u1 - u0).max(1e-6), (v1 - v0).max(1e-6));
         let (dx, dy) = (x1 - x0, y1 - y0);
-        Affine { m: [dx / (2.0 * du), 0.0, x0 + (0.5 - u0) * dx / du, 0.0, -dy / (2.0 * dv), y0 + (0.5 - v0) * dy / dv] }
+        Affine {
+            m: [
+                dx / (2.0 * du),
+                0.0,
+                x0 + (0.5 - u0) * dx / du,
+                0.0,
+                -dy / (2.0 * dv),
+                y0 + (0.5 - v0) * dy / dv,
+            ],
+        }
     }
 
     /// Scene space (pixels, y up, origin bottom-left) → target NDC.
     pub fn scene_to_ndc(&self, t: &DrawTarget) -> Affine {
-        let p = Affine { m: [2.0 / self.desc.width, 0.0, -1.0, 0.0, 2.0 / self.desc.height, -1.0] };
+        let p = Affine {
+            m: [
+                2.0 / self.desc.width,
+                0.0,
+                -1.0,
+                0.0,
+                2.0 / self.desc.height,
+                -1.0,
+            ],
+        };
         self.fit_affine(t).mul(&p)
     }
 
     pub fn quad_for(m: &Affine, w: f32, h: f32) -> QuadCB {
         // unit square c (0,0 = top-left) → local ((c.x-0.5)w, (0.5-c.y)h)
-        let q = Affine { m: [w, 0.0, -w / 2.0, 0.0, -h, h / 2.0] };
+        let q = Affine {
+            m: [w, 0.0, -w / 2.0, 0.0, -h, h / 2.0],
+        };
         let t = m.mul(&q);
-        QuadCB { m0: [t.m[0], t.m[1], t.m[2], 0.0], m1: [t.m[3], t.m[4], t.m[5], 0.0], ..Default::default() }
+        QuadCB {
+            m0: [t.m[0], t.m[1], t.m[2], 0.0],
+            m1: [t.m[3], t.m[4], t.m[5], 0.0],
+            ..Default::default()
+        }
     }
 
     fn blend_of(b: BlendMode) -> Blend {
@@ -456,7 +621,13 @@ impl SceneContent {
         if r <= l || b <= tp {
             return None;
         }
-        Some(parallax_from((cx, cy), t.screen, self.desc.parallax_amount, self.desc.width, self.desc.height))
+        Some(parallax_from(
+            (cx, cy),
+            t.screen,
+            self.desc.parallax_amount,
+            self.desc.width,
+            self.desc.height,
+        ))
     }
 
     pub fn camera_offset(&self, time: f32) -> (f32, f32) {
@@ -465,7 +636,10 @@ impl SceneContent {
         }
         // Gentle deterministic shake (amplitude in scene pixels).
         let a = self.desc.width * 0.002;
-        ((time * 1.7).sin() * a + (time * 3.1).sin() * a * 0.5, (time * 1.3).cos() * a + (time * 2.3).sin() * a * 0.5)
+        (
+            (time * 1.7).sin() * a + (time * 3.1).sin() * a * 0.5,
+            (time * 1.3).cos() * a + (time * 2.3).sin() * a * 0.5,
+        )
     }
 }
 
@@ -497,7 +671,9 @@ impl Content for SceneContent {
         }
         let mut parallax_changed = false;
         if self.desc.camera_parallax {
-            let dt = now.saturating_duration_since(self.last_update).as_secs_f32();
+            let dt = now
+                .saturating_duration_since(self.last_update)
+                .as_secs_f32();
             self.last_update = now;
             let mut p = windows::Win32::Foundation::POINT::default();
             if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) }.is_ok() {
@@ -505,7 +681,10 @@ impl Content for SceneContent {
                 let cur = self.cursor.get_or_insert(target);
                 // Exponential follow with WE's "parallax delay" as the time constant.
                 let k = 1.0 - (-dt / self.desc.parallax_delay.max(0.01)).exp();
-                let (nx, ny) = (cur.0 + (target.0 - cur.0) * k, cur.1 + (target.1 - cur.1) * k);
+                let (nx, ny) = (
+                    cur.0 + (target.0 - cur.0) * k,
+                    cur.1 + (target.1 - cur.1) * k,
+                );
                 if (nx - cur.0).abs() > 0.05 || (ny - cur.1).abs() > 0.05 {
                     parallax_changed = true;
                 }
@@ -516,7 +695,8 @@ impl Content for SceneContent {
             let dt = now.saturating_duration_since(self.last_step).as_secs_f32();
             self.last_step = now;
             let mut cur = windows::Win32::Foundation::POINT::default();
-            let have_cursor = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cur) }.is_ok();
+            let have_cursor =
+                unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cur) }.is_ok();
             for pl in &mut self.particles {
                 let mut cps: [Option<[f32; 3]>; 8] = [None; 8];
                 if pl.wants_mouse && have_cursor {
@@ -576,22 +756,38 @@ impl Content for SceneContent {
         let parallax = self.parallax_offset(t);
         // Clear colour over the scene rectangle.
         let c = self.desc.clear;
-        let mut cb = Self::quad_for(&to_ndc.mul(&Affine::translate(self.desc.width / 2.0, self.desc.height / 2.0)), self.desc.width, self.desc.height);
+        let mut cb = Self::quad_for(
+            &to_ndc.mul(&Affine::translate(
+                self.desc.width / 2.0,
+                self.desc.height / 2.0,
+            )),
+            self.desc.width,
+            self.desc.height,
+        );
         cb.tint = [c[0], c[1], c[2], 1.0];
         gfx.set_blend(Blend::Opaque);
-        gfx.draw_quad(&cb, Pixel::Rgba, &[Some(self.white.clone())], &gfx.sampler_linear);
+        gfx.draw_quad(
+            &cb,
+            Pixel::Rgba,
+            &[Some(self.white.clone())],
+            &gfx.sampler_linear,
+        );
 
         let drawable: Vec<usize> = self
             .desc
             .layers
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.visible && (l.kind != LayerKind::Compose || self.effects.has_layer(l.id)))
+            .filter(|(_, l)| {
+                l.visible && (l.kind != LayerKind::Compose || self.effects.has_layer(l.id))
+            })
             .map(|(i, _)| i)
             .collect();
         // One frame copy shared by consecutive REFRACT particle layers (re-taken after any other
         // layer draws): a scene with 100+ refracting systems would otherwise copy the frame 100+ times.
-        let mut refract_copy: Option<windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView> = None;
+        let mut refract_copy: Option<
+            windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView,
+        > = None;
         for i in drawable {
             let l = &self.desc.layers[i];
             if l.kind != LayerKind::Particle {
@@ -599,25 +795,52 @@ impl Content for SceneContent {
             }
             let mut world = self.desc.world(i);
             if let Some((px, py)) = parallax {
-                world = Affine::translate(px * l.parallax_depth[0], py * l.parallax_depth[1]).mul(&world);
+                world = Affine::translate(px * l.parallax_depth[0], py * l.parallax_depth[1])
+                    .mul(&world);
             }
             let m = to_ndc.mul(&world);
             let (srv, uv, w, h) = match l.kind {
-                LayerKind::Solid => (self.white.clone(), [0.0, 0.0, 1.0, 1.0], l.size[0], l.size[1]),
+                LayerKind::Solid => (
+                    self.white.clone(),
+                    [0.0, 0.0, 1.0, 1.0],
+                    l.size[0],
+                    l.size[1],
+                ),
                 LayerKind::Image => {
-                    let Some(Some(gt)) = l.texture.as_ref().and_then(|n| self.textures.get(n)) else { continue };
+                    let Some(Some(gt)) = l.texture.as_ref().and_then(|n| self.textures.get(n))
+                    else {
+                        continue;
+                    };
                     let (img, uv) = gt.frame_at(time);
-                    let (w, h) = if l.size[0] > 0.0 { (l.size[0], l.size[1]) } else { (gt.width as f32, gt.height as f32) };
+                    let (w, h) = if l.size[0] > 0.0 {
+                        (l.size[0], l.size[1])
+                    } else {
+                        (gt.width as f32, gt.height as f32)
+                    };
                     (gt.srvs[img].clone(), uv, w, h)
                 }
                 LayerKind::Particle => {
                     let m = to_ndc.mul(&world);
                     let b = l.brightness;
-                    let tint = [l.color[0] * b, l.color[1] * b, l.color[2] * b, l.alpha.clamp(0.0, 1.0)];
+                    let tint = [
+                        l.color[0] * b,
+                        l.color[1] * b,
+                        l.color[2] * b,
+                        l.alpha.clamp(0.0, 1.0),
+                    ];
                     let id = l.id;
-                    if let (Some(pg), Some(pl)) = (self.particle_gpu.as_ref(), self.particles.iter_mut().find(|p| p.id == id)) {
+                    if let (Some(pg), Some(pl)) = (
+                        self.particle_gpu.as_ref(),
+                        self.particles.iter_mut().find(|p| p.id == id),
+                    ) {
                         let (cx, cy) = to_ndc.apply(self.desc.width / 2.0, self.desc.height / 2.0);
-                        let persp = super::particle_gpu::Perspective::new(self.desc.height, self.desc.fov, l.origin[2], l.scale[2], [cx, cy]);
+                        let persp = super::particle_gpu::Perspective::new(
+                            self.desc.height,
+                            self.desc.fov,
+                            l.origin[2],
+                            l.scale[2],
+                            [cx, cy],
+                        );
                         // REFRACT particles need the frame drawn so far (one copy, only for them).
                         let screen = if pl.node.needs_screen() {
                             if refract_copy.is_none() {
@@ -629,14 +852,27 @@ impl Content for SceneContent {
                             None
                         };
                         let (sw, sh) = target_size(t);
-                        pl.node.draw(gfx, pg, &self.white, &pl.sim, &m, tint, &persp, screen.as_ref().map(|s| (s, sw, sh)));
+                        pl.node.draw(
+                            gfx,
+                            pg,
+                            &self.white,
+                            &pl.sim,
+                            &m,
+                            tint,
+                            &persp,
+                            screen.as_ref().map(|s| (s, sw, sh)),
+                        );
                         pl.last_m = Some((m, t.screen));
                     }
                     continue;
                 }
                 LayerKind::Compose => {
                     // Effects applied to whatever is already drawn underneath this layer.
-                    let (w, h) = if l.size[0] > 0.0 { (l.size[0], l.size[1]) } else { (self.desc.width, self.desc.height) };
+                    let (w, h) = if l.size[0] > 0.0 {
+                        (l.size[0], l.size[1])
+                    } else {
+                        (self.desc.width, self.desc.height)
+                    };
                     let (mut w, mut h, mut m) = (w, h, m);
                     if l.origin[0] == 0.0 && l.origin[1] == 0.0 && l.parent.is_none() {
                         // fullscreenlayer: covers the whole scene regardless of origin.
@@ -644,29 +880,80 @@ impl Content for SceneContent {
                         h = self.desc.height;
                         m = to_ndc.mul(&Affine::translate(w / 2.0, h / 2.0));
                     }
-                    let Some(screen) = self.effects.copy_screen(gfx, t) else { continue };
+                    let Some(screen) = self.effects.copy_screen(gfx, t) else {
+                        continue;
+                    };
                     gfx.bind_target(t.rtv, t.w, t.h);
                     let (x0, y0) = m.apply(-w / 2.0, h / 2.0);
                     let (x1, y1) = m.apply(w / 2.0, -h / 2.0);
-                    let uv = [(x0 + 1.0) / 2.0, (1.0 - y0) / 2.0, (x1 + 1.0) / 2.0, (1.0 - y1) / 2.0];
+                    let uv = [
+                        (x0 + 1.0) / 2.0,
+                        (1.0 - y0) / 2.0,
+                        (x1 + 1.0) / 2.0,
+                        (1.0 - y1) / 2.0,
+                    ];
                     let tint = [1.0, 1.0, 1.0, l.alpha.clamp(0.0, 1.0)];
-                    self.effects.draw_layer(gfx, l.id, &screen, uv, &m, w, h, tint, Blend::Alpha, 0, time, t);
+                    self.effects.draw_layer(
+                        gfx,
+                        l.id,
+                        &screen,
+                        uv,
+                        &m,
+                        w,
+                        h,
+                        tint,
+                        Blend::Alpha,
+                        0,
+                        time,
+                        t,
+                    );
                     continue;
                 }
             };
             let b = l.brightness;
-            let tint = [l.color[0] * b, l.color[1] * b, l.color[2] * b, l.alpha.clamp(0.0, 1.0)];
+            let tint = [
+                l.color[0] * b,
+                l.color[1] * b,
+                l.color[2] * b,
+                l.alpha.clamp(0.0, 1.0),
+            ];
             if self.effects.has_layer(l.id) {
-                self.effects.draw_layer(gfx, l.id, &srv, uv, &m, w, h, tint, Self::blend_of(l.blend), l.color_blend_mode, time, t);
+                self.effects.draw_layer(
+                    gfx,
+                    l.id,
+                    &srv,
+                    uv,
+                    &m,
+                    w,
+                    h,
+                    tint,
+                    Self::blend_of(l.blend),
+                    l.color_blend_mode,
+                    time,
+                    t,
+                );
                 continue;
             }
             let mut cb = Self::quad_for(&m, w, h);
             cb.uvr = uv;
             cb.tint = tint;
-            self.effects.composite(gfx, t, &cb, &srv, Self::blend_of(l.blend), l.color_blend_mode);
+            self.effects.composite(
+                gfx,
+                t,
+                &cb,
+                &srv,
+                Self::blend_of(l.blend),
+                l.color_blend_mode,
+            );
         }
         gfx.set_blend(Blend::Opaque);
         let _ = &self.vfs;
+    }
+
+    fn trim(&mut self) {
+        if !self.playing {
+            self.effects.trim();
+        }
     }
 
     fn set_playing(&mut self, playing: bool, now: Instant) {

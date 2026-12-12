@@ -41,13 +41,14 @@ pub fn request_redraw_all() {
 const OCC_POLL_ACTIVE: Duration = Duration::from_millis(250);
 const OCC_POLL_IDLE: Duration = Duration::from_millis(500);
 /// Release decoders after content has been paused this long.
-const TRIM_AFTER: Duration = Duration::from_secs(5);
+const TRIM_AFTER: Duration = Duration::from_millis(250);
 
 struct Surface {
     mon: Monitor,
     hwnd: HWND,
-    swap: IDXGISwapChain1,
-    rtv: ID3D11RenderTargetView,
+    output: Option<(IDXGISwapChain1, ID3D11RenderTargetView)>,
+    resumed: Option<Instant>,
+    still: Option<desktop::Still>,
     w: u32,
     h: u32,
     key: Option<String>,
@@ -56,6 +57,8 @@ struct Surface {
     covered: Option<CoverReason>,
     dirty: bool,
     presents: u64,
+    cap: u32,
+    next_present: Option<Instant>,
 }
 
 struct Slot {
@@ -63,6 +66,80 @@ struct Slot {
     playing: bool,
     paused_since: Option<Instant>,
     trimmed: bool,
+}
+
+impl Slot {
+    fn trim_due(&self, now: Instant) -> bool {
+        !self.playing && self.paused_since.is_some_and(|t| now >= t + TRIM_AFTER)
+    }
+}
+
+// Retire the device only on the last pause. Charge retained frames even if
+// their owner is playing again and hasn't finished the decoder handoff yet.
+fn video_trim_plan(slots: &mut HashMap<String, Slot>, now: Instant) -> Option<(bool, usize)> {
+    if !slots.values().any(|s| !s.trimmed && s.trim_due(now)) {
+        return None;
+    }
+    let mut retire = true;
+    let mut budget = 96usize * 1024 * 1024;
+    for slot in slots.values_mut() {
+        retire &= slot.trim_due(now);
+        budget = budget.saturating_sub(slot.content.video()?.buffered_bytes());
+    }
+    Some((retire, budget))
+}
+
+#[test]
+#[ignore = "requires the bench H.264 file and D3D11 hardware decoder"]
+fn staggered_video_trim_reserves_existing_buffers() {
+    use crate::media::video::VideoPlayer;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+    {
+        let gfx = Gfx::new().unwrap();
+        let mgr = DeviceManager::new(&gfx).unwrap();
+        let mut slots = HashMap::new();
+        for key in ["early", "late"] {
+            let mut player =
+                VideoPlayer::open(&mgr, std::path::Path::new("bench/media/h264_1440p60.mp4"))
+                    .unwrap();
+            assert!(player.update(&gfx, Instant::now()).unwrap());
+            slots.insert(
+                key.to_string(),
+                Slot {
+                    content: Box::new(player),
+                    playing: true,
+                    paused_since: None,
+                    trimmed: false,
+                },
+            );
+        }
+        let now = Instant::now();
+        let pause = |slot: &mut Slot| {
+            slot.content.set_playing(false, now);
+            slot.playing = false;
+            slot.paused_since = Some(now);
+        };
+        pause(slots.get_mut("early").unwrap());
+        let due = now + TRIM_AFTER;
+        let limit = 96 * 1024 * 1024;
+        assert_eq!(video_trim_plan(&mut slots, due), Some((false, limit)));
+        let early = slots.get_mut("early").unwrap();
+        let size = 2560 * 1440 * 3 / 2;
+        let mut budget = size;
+        early
+            .content
+            .video()
+            .unwrap()
+            .buffer_resume(&gfx, &mut budget);
+        assert_eq!(budget, 0);
+        early.content.trim();
+        early.trimmed = true;
+        assert!(!early.content.ready());
+        pause(slots.get_mut("late").unwrap());
+        assert_eq!(video_trim_plan(&mut slots, due), Some((true, limit - size)));
+    }
+    unsafe { CoUninitialize() };
 }
 
 pub struct Options {
@@ -109,7 +186,10 @@ unsafe extern "system" fn win_event(
     if id_object != OBJID_WINDOW.0 || id_child != 0 || hwnd.is_invalid() {
         return;
     }
-    if event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_HIDE || event == EVENT_OBJECT_LOCATIONCHANGE {
+    if event == EVENT_OBJECT_SHOW
+        || event == EVENT_OBJECT_HIDE
+        || event == EVENT_OBJECT_LOCATIONCHANGE
+    {
         if GetAncestor(hwnd, GA_ROOT) != hwnd {
             return;
         }
@@ -126,7 +206,11 @@ fn mem_info() -> (u64, u64, u64) {
             &mut pmc as *mut PROCESS_MEMORY_COUNTERS_EX as *mut PROCESS_MEMORY_COUNTERS,
             pmc.cb,
         );
-        (pmc.WorkingSetSize as u64, pmc.PrivateUsage as u64, pmc.PeakWorkingSetSize as u64)
+        (
+            pmc.WorkingSetSize as u64,
+            pmc.PrivateUsage as u64,
+            pmc.PeakWorkingSetSize as u64,
+        )
     }
 }
 
@@ -138,7 +222,7 @@ fn fail(msg: impl Into<String>) -> Value {
 }
 
 impl Daemon {
-    pub fn new(opts: &Options) -> Result<Daemon, String> {
+    fn graphics() -> Result<(Gfx, DeviceManager), String> {
         let gfx = Gfx::new()?;
         crate::info!("GPU: {}", gfx.adapter_name);
         unsafe {
@@ -151,6 +235,10 @@ impl Daemon {
             }
         }
         let mgr = DeviceManager::new(&gfx)?;
+        Ok((gfx, mgr))
+    }
+    pub fn new(opts: &Options) -> Result<Daemon, String> {
+        let (gfx, mgr) = Self::graphics()?;
         let cfg = Config::load();
         desktop::register_class()?;
         let tray = Tray::create(opts.tray)?;
@@ -166,14 +254,20 @@ impl Daemon {
             unsafe {
                 let _ = PostMessageW(Some(HWND(h as *mut _)), tray::WM_IPC, WPARAM(0), LPARAM(0));
             }
-            rrx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| fail("daemon did not answer in time"))
+            rrx.recv_timeout(Duration::from_secs(20))
+                .unwrap_or_else(|_| fail("daemon did not answer in time"))
         })
         .map_err(|e| format!("IPC server: {e}"))?;
 
         let timer = unsafe {
-            CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0)
-                .or_else(|_| CreateWaitableTimerExW(None, None, 0, TIMER_ALL_ACCESS.0))
-                .map_err(|e| format!("CreateWaitableTimerExW: {e}"))?
+            CreateWaitableTimerExW(
+                None,
+                None,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS.0,
+            )
+            .or_else(|_| CreateWaitableTimerExW(None, None, 0, TIMER_ALL_ACCESS.0))
+            .map_err(|e| format!("CreateWaitableTimerExW: {e}"))?
         };
 
         let mut hooks = Vec::new();
@@ -185,7 +279,15 @@ impl Daemon {
                 (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE),
                 (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             ] {
-                let h = SetWinEventHook(a, b, None, Some(win_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                let h = SetWinEventHook(
+                    a,
+                    b,
+                    None,
+                    Some(win_event),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
                 if !h.is_invalid() {
                     hooks.push(h);
                 }
@@ -225,12 +327,20 @@ impl Daemon {
 
     fn tray_tip(&mut self) {
         tray::set_paused_label(self.user_paused);
-        let s = if self.user_paused { "LiteWall (paused)" } else { "LiteWall" };
+        let s = if self.user_paused {
+            "LiteWall (paused)"
+        } else {
+            "LiteWall"
+        };
         self.tray.set_tip(s);
     }
 
     fn load_ctx(&self) -> LoadCtx<'_> {
-        LoadCtx { gfx: &self.gfx, mgr: &self.mgr, cfg: &self.cfg }
+        LoadCtx {
+            gfx: &self.gfx,
+            mgr: &self.mgr,
+            cfg: &self.cfg,
+        }
     }
 
     /// (Re)create one window + swapchain per monitor and (re)assign content.
@@ -240,19 +350,32 @@ impl Daemon {
         }
         let mons = monitors::enumerate();
         let parent = desktop::find_parent()?;
-        crate::info!("desktop parent {:?} layout={:?}; {} monitor(s)", parent.hwnd, parent.layout, mons.len());
+        crate::info!(
+            "desktop parent {:?} layout={:?}; {} monitor(s)",
+            parent.hwnd,
+            parent.layout,
+            mons.len()
+        );
         for m in mons {
             let (w, h) = (m.rect.width().max(1) as u32, m.rect.height().max(1) as u32);
             let hwnd = desktop::create_surface(&parent, m.rect)?;
-            let swap = self.gfx.create_swapchain(hwnd, w, h)?;
-            let bb: ID3D11Texture2D = unsafe { swap.GetBuffer(0) }.map_err(|e| format!("GetBuffer: {e}"))?;
-            let rtv = self.gfx.rtv_for(&bb)?;
-            crate::info!("surface {} {}x{} @{}Hz at ({},{}){}", m.short_name(), w, h, m.refresh_hz, m.rect.left, m.rect.top, if m.primary { " primary" } else { "" });
+
+            crate::info!(
+                "surface {} {}x{} @{}Hz at ({},{}){}",
+                m.short_name(),
+                w,
+                h,
+                m.refresh_hz,
+                m.rect.left,
+                m.rect.top,
+                if m.primary { " primary" } else { "" }
+            );
             self.surfaces.push(Surface {
                 mon: m,
                 hwnd,
-                swap,
-                rtv,
+                output: None,
+                resumed: None,
+                still: None,
                 w,
                 h,
                 key: None,
@@ -261,6 +384,8 @@ impl Daemon {
                 covered: None,
                 dirty: true,
                 presents: 0,
+                cap: 0,
+                next_present: None,
             });
         }
         self.parent = Some(parent);
@@ -274,8 +399,21 @@ impl Daemon {
         if !self.slots.contains_key(&key) {
             let t0 = Instant::now();
             let content = loader::load(&self.load_ctx(), spec)?;
-            crate::info!("loaded {} in {:?}: {}", key, t0.elapsed(), content.describe());
-            self.slots.insert(key.clone(), Slot { content, playing: true, paused_since: None, trimmed: false });
+            crate::info!(
+                "loaded {} in {:?}: {}",
+                key,
+                t0.elapsed(),
+                content.describe()
+            );
+            self.slots.insert(
+                key.clone(),
+                Slot {
+                    content,
+                    playing: true,
+                    paused_since: None,
+                    trimmed: false,
+                },
+            );
             self.trim_after_load = Some(Instant::now() + Duration::from_secs(2));
         }
         Ok(key)
@@ -283,17 +421,36 @@ impl Daemon {
 
     fn assign_all(&mut self) {
         for i in 0..self.surfaces.len() {
-            let a = self.cfg.monitors.get(self.surfaces[i].mon.short_name()).cloned();
+            let a = self
+                .cfg
+                .monitors
+                .get(self.surfaces[i].mon.short_name())
+                .cloned();
             // Monitors without a LiteWall wallpaper keep showing the normal desktop.
             unsafe {
-                let _ = ShowWindow(self.surfaces[i].hwnd, if a.is_some() { SW_SHOWNA } else { SW_HIDE });
+                let _ = ShowWindow(
+                    self.surfaces[i].hwnd,
+                    if a.is_some() { SW_SHOWNA } else { SW_HIDE },
+                );
             }
             let s = &mut self.surfaces[i];
             s.dirty = true;
             s.error = None;
+            s.still = None;
+            s.cap = self
+                .cfg
+                .monitor_fps
+                .get(s.mon.short_name())
+                .copied()
+                .unwrap_or(0)
+                .min(1000);
+            s.next_present = None;
             match a {
                 None => {
                     s.key = None;
+                    if s.output.take().is_some() {
+                        self.gfx.trim();
+                    }
                 }
                 Some(a) => {
                     s.fit = a.fit;
@@ -317,13 +474,23 @@ impl Daemon {
     fn update_play_states(&mut self, now: Instant) {
         let global_pause = self.user_paused || self.locked;
         for (key, slot) in self.slots.iter_mut() {
-            let visible = self.surfaces.iter().any(|s| s.key.as_deref() == Some(key) && s.covered.is_none());
+            let visible = self
+                .surfaces
+                .iter()
+                .any(|s| s.key.as_deref() == Some(key) && s.covered.is_none());
             let want = !global_pause && visible;
             if want != slot.playing {
                 slot.content.set_playing(want, now);
                 slot.playing = want;
                 if want {
                     slot.paused_since = None;
+                    for s in &mut self.surfaces {
+                        if s.key.as_ref() == Some(key) && s.covered.is_none() {
+                            s.resumed = Some(now);
+                            s.next_present = None;
+                            s.dirty = true;
+                        }
+                    }
                     slot.trimmed = false;
                     crate::info!("resume {key}");
                 } else {
@@ -341,7 +508,10 @@ impl Daemon {
         let t0 = Instant::now();
         let rects: Vec<_> = self.surfaces.iter().map(|s| s.mon.rect).collect();
         let wins = occlusion::win::snapshot_windows();
-        let cfg = OcclusionConfig { union_threshold: self.cfg.occlusion_threshold, ..Default::default() };
+        let cfg = OcclusionConfig {
+            union_threshold: self.cfg.occlusion_threshold,
+            ..Default::default()
+        };
         let mut cov = occlusion::compute_coverage(&rects, &wins, &cfg);
         if self.ignore_occlusion {
             cov.iter_mut().for_each(|c| *c = None);
@@ -351,8 +521,16 @@ impl Daemon {
         let mut changed = false;
         for (s, c) in self.surfaces.iter_mut().zip(cov) {
             if s.covered != c {
-                crate::info!("{} {}", s.mon.short_name(), match c { Some(r) => format!("covered ({r:?}) -> rendering frozen"), None => "uncovered -> rendering resumed".into() });
+                crate::info!(
+                    "{} {}",
+                    s.mon.short_name(),
+                    match c {
+                        Some(r) => format!("covered ({r:?}) -> rendering frozen"),
+                        None => "uncovered -> rendering resumed".into(),
+                    }
+                );
                 if c.is_none() {
+                    s.next_present = None;
                     s.dirty = true;
                 }
                 s.covered = c;
@@ -365,37 +543,169 @@ impl Daemon {
     }
 
     fn render_surface(&mut self, i: usize, now: Instant) {
-        let s = &self.surfaces[i];
+        let s = &mut self.surfaces[i];
+        // No allocations for unassigned monitors. Keep the last presented image
+        // resident during pause so Explorer never sees an empty video frame.
+        if s.output.is_none() {
+            let result = self
+                .gfx
+                .create_swapchain(s.hwnd, s.w, s.h)
+                .and_then(|swap| {
+                    let bb: ID3D11Texture2D =
+                        unsafe { swap.GetBuffer(0) }.map_err(|e| format!("GetBuffer: {e}"))?;
+                    let rtv = self.gfx.rtv_for(&bb)?;
+                    Ok((swap, rtv))
+                });
+            match result {
+                Ok(output) => s.output = Some(output),
+                Err(e) => {
+                    crate::error!("swapchain: {e}");
+                    s.error = Some(e);
+                    s.dirty = false;
+                    return;
+                }
+            }
+        }
+        let (swap, rtv) = s.output.as_ref().unwrap();
         let clear = [0.0, 0.0, 0.0, 1.0];
-        self.gfx.begin(&s.rtv, s.w, s.h, clear);
+        self.gfx.begin(rtv, s.w, s.h, clear);
         if let Some(slot) = s.key.as_ref().and_then(|k| self.slots.get_mut(k)) {
             let time = slot.content.time(now);
-            let t = DrawTarget { rtv: &s.rtv, w: s.w, h: s.h, fit: s.fit, time, screen: [s.mon.rect.left, s.mon.rect.top, s.mon.rect.right, s.mon.rect.bottom] };
+            let t = DrawTarget {
+                rtv,
+                w: s.w,
+                h: s.h,
+                fit: s.fit,
+                time,
+                screen: [
+                    s.mon.rect.left,
+                    s.mon.rect.top,
+                    s.mon.rect.right,
+                    s.mon.rect.bottom,
+                ],
+            };
             slot.content.draw(&self.gfx, &t);
         }
-        let hr = unsafe { s.swap.Present(0, DXGI_PRESENT(0)) };
+        let hr = unsafe { swap.Present(0, DXGI_PRESENT(0)) };
         if hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET {
             crate::error!("GPU device lost ({hr:?}); restarting renderer");
             self.device_lost = true;
             self.quit = true; // the outer supervisor in main() recreates the daemon
         }
         let s = &mut self.surfaces[i];
-        s.presents += 1;
+        if hr.is_ok() {
+            s.still = None;
+            if let Some(start) = s.resumed.take() {
+                crate::info!(
+                    "{} resume to Present {:.2} ms",
+                    s.mon.short_name(),
+                    start.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+            s.presents += 1;
+            if s.cap != 0 {
+                let period = Duration::from_secs_f64(1.0 / s.cap as f64);
+                // Advance from the prior deadline to avoid drift; never replay a backlog.
+                let due = s.next_present.unwrap_or(now) + period;
+                s.next_present = Some(if due <= now { now + period } else { due });
+            }
+        }
         s.dirty = false;
     }
 
-    fn snapshot(&mut self, i: usize, out: &str) -> Result<String, String> {
+    // Prepare every replacement before releasing anything. Mixed scenes and
+    // active clones still own device resources and must keep the current device.
+    fn park_video(&mut self, now: Instant, retire: bool, mut budget: usize) -> Result<(), String> {
+        self.parent.as_ref().ok_or("no wallpaper parent")?;
+        let mut stills = Vec::new();
+        for i in 0..self.surfaces.len() {
+            if self.surfaces[i].output.is_none() {
+                continue;
+            }
+            let slot = self.surfaces[i]
+                .key
+                .as_ref()
+                .and_then(|k| self.slots.get(k))
+                .ok_or("output without video")?;
+            if !slot.trim_due(now) {
+                continue;
+            }
+            if !slot.content.ready() {
+                return Err("cannot freeze an unready output".into());
+            }
+            let (_, _, pixels) = self.capture(i)?;
+            stills.push((
+                i,
+                desktop::Still::new(
+                    self.parent.as_ref().unwrap(),
+                    self.surfaces[i].mon.rect,
+                    pixels,
+                )?,
+            ));
+        }
+        let replacement = retire.then(Self::graphics).transpose()?;
+        for (i, still) in stills {
+            self.surfaces[i].still = Some(still);
+            self.surfaces[i].output = None;
+        }
+        for s in self.slots.values_mut() {
+            if !s.trimmed && s.trim_due(now) {
+                s.content
+                    .video()
+                    .unwrap()
+                    .buffer_resume(&self.gfx, &mut budget);
+                s.content.trim();
+                s.trimmed = true;
+            }
+            if let Some((_, mgr)) = &replacement {
+                s.content.video().unwrap().rebind(mgr);
+            }
+        }
+        self.gfx.trim();
+        if let Some((gfx, mgr)) = replacement {
+            self.mgr = mgr;
+            self.gfx = gfx;
+            crate::info!("parked video; retired decoder device");
+        }
+        Ok(())
+    }
+    fn capture(&mut self, i: usize) -> Result<(u32, u32, Vec<u8>), String> {
         let now = Instant::now();
         let s = &self.surfaces[i];
-        let (tex, rtv, _srv) = self.gfx.render_texture(s.w, s.h, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+        let (tex, rtv, _srv) = self
+            .gfx
+            .render_texture(s.w, s.h, DXGI_FORMAT_B8G8R8A8_UNORM)?;
         self.gfx.begin(&rtv, s.w, s.h, [0.0, 0.0, 0.0, 1.0]);
         if let Some(slot) = s.key.as_ref().and_then(|k| self.slots.get_mut(k)) {
             let time = slot.content.time(now);
-            let t = DrawTarget { rtv: &rtv, w: s.w, h: s.h, fit: s.fit, time, screen: [s.mon.rect.left, s.mon.rect.top, s.mon.rect.right, s.mon.rect.bottom] };
+            let t = DrawTarget {
+                rtv: &rtv,
+                w: s.w,
+                h: s.h,
+                fit: s.fit,
+                time,
+                screen: [
+                    s.mon.rect.left,
+                    s.mon.rect.top,
+                    s.mon.rect.right,
+                    s.mon.rect.bottom,
+                ],
+            };
             slot.content.draw(&self.gfx, &t);
         }
-        let (w, h, px) = self.gfx.readback_rgba(&tex)?;
-        image::save_buffer(out, &px, w, h, image::ExtendedColorType::Rgba8).map_err(|e| format!("save {out}: {e}"))?;
+        self.gfx.readback_rgba(&tex)
+    }
+    fn snapshot(&mut self, i: usize, out: &str) -> Result<String, String> {
+        let (w, h, px) = match self.surfaces[i]
+            .still
+            .as_ref()
+            .and_then(desktop::Still::pixels)
+        {
+            Some(image) => image,
+            None => self.capture(i)?,
+        };
+        image::save_buffer(out, &px, w, h, image::ExtendedColorType::Rgba8)
+            .map_err(|e| format!("save {out}: {e}"))?;
         Ok(format!("wrote {out} ({w}x{h})"))
     }
 
@@ -415,10 +725,12 @@ impl Daemon {
                     "primary": s.mon.primary,
                     "wallpaper": self.cfg.monitors.get(s.mon.short_name()).map(|a| a.path.clone()),
                     "fit": s.fit,
+                    "position_ms": s.key.as_ref().and_then(|k| self.slots.get(k)).map(|sl| sl.content.time(Instant::now())*1000.0),
                     "content": s.key.as_ref().and_then(|k| self.slots.get(k)).map(|sl| sl.content.describe()),
                     "playing": s.key.as_ref().and_then(|k| self.slots.get(k)).map(|sl| sl.playing),
                     "covered": s.covered.map(|c| format!("{c:?}")),
                     "presents": s.presents,
+                    "fps_cap":s.cap,
                     "error": s.error,
                 })
             })
@@ -473,7 +785,11 @@ impl Daemon {
                 let _ = self.cfg.save();
                 self.update_play_states(now);
                 self.tray_tip();
-                ok(if self.user_paused { "paused" } else { "resumed" })
+                ok(if self.user_paused {
+                    "paused"
+                } else {
+                    "resumed"
+                })
             }
             "set" | "clear" => {
                 let sel = req.get("monitor").and_then(|v| v.as_str()).unwrap_or("all");
@@ -487,8 +803,11 @@ impl Daemon {
                         self.cfg.monitors.remove(mons[*i].short_name());
                     }
                 } else {
-                    let Some(path) = req.get("path").and_then(|v| v.as_str()) else { return fail("missing path") };
-                    let fit: Fit = match req.get("fit").and_then(|v| v.as_str()).map(|f| f.parse()) {
+                    let Some(path) = req.get("path").and_then(|v| v.as_str()) else {
+                        return fail("missing path");
+                    };
+                    let fit: Fit = match req.get("fit").and_then(|v| v.as_str()).map(|f| f.parse())
+                    {
                         Some(Ok(f)) => f,
                         Some(Err(e)) => return fail(e),
                         None => Fit::Cover,
@@ -498,7 +817,13 @@ impl Daemon {
                         return fail(e);
                     }
                     for i in &idx {
-                        self.cfg.monitors.insert(mons[*i].short_name().to_string(), Assignment { path: path.to_string(), fit });
+                        self.cfg.monitors.insert(
+                            mons[*i].short_name().to_string(),
+                            Assignment {
+                                path: path.to_string(),
+                                fit,
+                            },
+                        );
                     }
                 }
                 if let Err(e) = self.cfg.save() {
@@ -506,9 +831,16 @@ impl Daemon {
                 }
                 self.assign_all();
                 let names: Vec<&str> = idx.iter().map(|i| mons[*i].short_name()).collect();
-                let errs: Vec<String> = idx.iter().filter_map(|i| self.surfaces[*i].error.clone()).collect();
+                let errs: Vec<String> = idx
+                    .iter()
+                    .filter_map(|i| self.surfaces[*i].error.clone())
+                    .collect();
                 if errs.is_empty() {
-                    ok(format!("{} on {}", if cmd == "clear" { "cleared" } else { "set" }, names.join(", ")))
+                    ok(format!(
+                        "{} on {}",
+                        if cmd == "clear" { "cleared" } else { "set" },
+                        names.join(", ")
+                    ))
                 } else {
                     fail(errs.join("; "))
                 }
@@ -524,7 +856,11 @@ impl Daemon {
             }
             "snapshot" => {
                 let sel = req.get("monitor").and_then(|v| v.as_str()).unwrap_or("1");
-                let out = req.get("out").and_then(|v| v.as_str()).unwrap_or("litewall-snapshot.png").to_string();
+                let out = req
+                    .get("out")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("litewall-snapshot.png")
+                    .to_string();
                 let mons: Vec<Monitor> = self.surfaces.iter().map(|s| s.mon.clone()).collect();
                 match monitors::resolve_selector(&mons, sel) {
                     Ok(i) => match self.snapshot(i[0], &out) {
@@ -607,14 +943,22 @@ impl Daemon {
         if OCC_DIRTY.swap(false, Ordering::Relaxed) {
             self.check_occlusion(now);
             // Window animations (maximize/restore) take a few hundred ms to settle.
-            self.occ_followups = vec![now + Duration::from_millis(120), now + Duration::from_millis(400)];
+            self.occ_followups = vec![
+                now + Duration::from_millis(120),
+                now + Duration::from_millis(400),
+            ];
         } else if now >= self.next_occ_poll || self.occ_followups.iter().any(|t| *t <= now) {
             self.occ_followups.retain(|t| *t > now);
             self.check_occlusion(now);
         }
         if now >= self.next_occ_poll {
             let active = self.slots.values().any(|s| s.playing);
-            self.next_occ_poll = now + if active { OCC_POLL_ACTIVE } else { OCC_POLL_IDLE };
+            self.next_occ_poll = now
+                + if active {
+                    OCC_POLL_ACTIVE
+                } else {
+                    OCC_POLL_IDLE
+                };
         }
 
         if REDRAW_ALL.swap(false, Ordering::Relaxed) {
@@ -657,32 +1001,56 @@ impl Daemon {
                 }
             }
         }
+        let mut pending_present: Option<Instant> = None;
         for i in 0..self.surfaces.len() {
-            if self.surfaces[i].dirty && self.surfaces[i].covered.is_none() && self.surfaces[i].key.is_some() {
+            if self.surfaces[i].dirty
+                && self.surfaces[i].covered.is_none()
+                && self.surfaces[i]
+                    .key
+                    .as_ref()
+                    .and_then(|k| self.slots.get(k))
+                    .is_some_and(|slot| slot.playing && slot.content.ready())
+            {
+                if let Some(deadline) = self.surfaces[i].next_present.filter(|t| *t > horizon) {
+                    pending_present = Some(pending_present.map_or(deadline, |p| p.min(deadline)));
+                    continue;
+                }
                 self.render_surface(i, now);
             }
         }
 
         // Release decoders of content that has been paused for a while.
+        if let Some((retire, budget)) = video_trim_plan(&mut self.slots, now) {
+            if let Err(e) = self.park_video(now, retire, budget) {
+                crate::warn!("retaining device: {e}");
+            }
+        }
+        let mut trimmed = false;
         let mut next_trim: Option<Instant> = None;
         for slot in self.slots.values_mut() {
             if let (false, Some(since), false) = (slot.playing, slot.paused_since, slot.trimmed) {
                 let due = since + TRIM_AFTER;
                 if now >= due {
                     slot.content.trim();
+                    trimmed = true;
                     slot.trimmed = true;
                 } else {
                     next_trim = Some(next_trim.map_or(due, |t: Instant| t.min(due)));
                 }
             }
         }
+        if trimmed {
+            self.gfx.trim();
+        }
+
         // Idle = nothing will ever need another frame until something changes: content is
         // paused (and its decoder released) or static (still image).
-        let all_idle = self
-            .slots
-            .values()
-            .all(|s| (!s.playing && s.trimmed) || (s.playing && s.content.next_deadline().is_none()))
-            && !self.surfaces.iter().any(|s| s.dirty && s.covered.is_none() && s.key.is_some());
+        let all_idle = self.slots.values().all(|s| {
+            (!s.playing && s.trimmed) || (s.playing && s.content.next_deadline().is_none())
+        }) && !self
+            .surfaces
+            .iter()
+            .any(|s| s.dirty && s.covered.is_none() && s.key.is_some());
         // Loading (texture decode, shader compilation) leaves a large transient working set;
         // trim once shortly after every load even when content keeps animating.
         if self.trim_after_load.is_some_and(|t| now >= t) {
@@ -691,18 +1059,30 @@ impl Daemon {
                 let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
             }
             let (ws, private, _) = mem_info();
-            crate::info!("post-load trim: working set {:.1} MB (private {:.1} MB)", ws as f64 / 1048576.0, private as f64 / 1048576.0);
+            crate::info!(
+                "post-load trim: working set {:.1} MB (private {:.1} MB)",
+                ws as f64 / 1048576.0,
+                private as f64 / 1048576.0
+            );
         }
-        if all_idle && !self.ws_trimmed && now.duration_since(self.started) > Duration::from_secs(2) {
+        if all_idle && !self.ws_trimmed && now.duration_since(self.started) > Duration::from_secs(2)
+        {
             unsafe {
                 let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
             }
             self.ws_trimmed = true;
             let (ws, private, _) = mem_info();
-            crate::info!("idle: working set trimmed to {:.1} MB (private {:.1} MB)", ws as f64 / 1048576.0, private as f64 / 1048576.0);
+            crate::info!(
+                "idle: working set trimmed to {:.1} MB (private {:.1} MB)",
+                ws as f64 / 1048576.0,
+                private as f64 / 1048576.0
+            );
         }
 
         let mut next = self.next_occ_poll;
+        if let Some(t) = pending_present {
+            next = next.min(t);
+        }
         for t in &self.occ_followups {
             next = next.min(*t);
         }
@@ -755,7 +1135,12 @@ impl Daemon {
             unsafe {
                 let due: i64 = -((wait.as_nanos() / 100).max(1) as i64);
                 let _ = SetWaitableTimer(self.timer, &due, 0, None, None, false);
-                MsgWaitForMultipleObjectsEx(Some(&[self.timer]), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                MsgWaitForMultipleObjectsEx(
+                    Some(&[self.timer]),
+                    INFINITE,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                );
             }
         }
         crate::info!("daemon stopping");

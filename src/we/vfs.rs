@@ -28,7 +28,11 @@ pub fn normalize(p: &str) -> String {
 
 impl Vfs {
     pub fn new(dir: Option<&Path>, pkg: Option<Pkg>, assets: Option<&Path>) -> Vfs {
-        Vfs { dir: dir.map(Path::to_path_buf), pkg, assets: assets.map(Path::to_path_buf) }
+        Vfs {
+            dir: dir.map(Path::to_path_buf),
+            pkg,
+            assets: assets.map(Path::to_path_buf),
+        }
     }
 
     pub fn read(&self, path: &str) -> Option<Vec<u8>> {
@@ -62,12 +66,16 @@ impl Vfs {
     }
 
     pub fn read_json(&self, path: &str) -> Result<serde_json::Value, String> {
-        let b = self.read(path).ok_or_else(|| format!("missing file '{path}'"))?;
+        let b = self
+            .read(path)
+            .ok_or_else(|| format!("missing file '{path}'"))?;
         super::project::parse_json_lenient(&b).map_err(|e| format!("{path}: {e}"))
     }
 
     pub fn read_string(&self, path: &str) -> Option<String> {
-        self.read(path).map(|b| String::from_utf8_lossy(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&b)).into_owned())
+        self.read(path).map(|b| {
+            String::from_utf8_lossy(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&b)).into_owned()
+        })
     }
 }
 
@@ -91,7 +99,10 @@ mod tests {
         std::fs::write(dir.join("materials/a.json"), "loose").unwrap();
         std::fs::write(assets.join("materials/a.json"), "asset").unwrap();
         std::fs::write(assets.join("materials/b.json"), "asset-b").unwrap();
-        let pkg_bytes = super::super::pkg::build("PKGV0001", &[("materials/a.json", b"pkg"), ("materials/c.json", b"pkg-c")]);
+        let pkg_bytes = super::super::pkg::build(
+            "PKGV0001",
+            &[("materials/a.json", b"pkg"), ("materials/c.json", b"pkg-c")],
+        );
         std::fs::write(root.join("scene.pkg"), pkg_bytes).unwrap();
         let pkg = Pkg::open(&root.join("scene.pkg")).unwrap();
         let v = Vfs::new(Some(&dir), Some(pkg), Some(&assets));

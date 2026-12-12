@@ -54,7 +54,12 @@ impl UniformDecl {
 }
 
 /// Inline `#include "x"` recursively using `lookup(path)` → source.
-pub fn inline_includes(src: &str, lookup: &dyn Fn(&str) -> Option<String>, depth: u32, seen: &mut BTreeSet<String>) -> Result<String, String> {
+pub fn inline_includes(
+    src: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    depth: u32,
+    seen: &mut BTreeSet<String>,
+) -> Result<String, String> {
     if depth > 16 {
         return Err("include depth exceeded".into());
     }
@@ -62,11 +67,15 @@ pub fn inline_includes(src: &str, lookup: &dyn Fn(&str) -> Option<String>, depth
     for line in src.lines() {
         let t = line.trim_start();
         if let Some(rest) = t.strip_prefix("#include") {
-            let name = rest.trim().trim_matches(|c| c == '"' || c == '<' || c == '>').to_string();
+            let name = rest
+                .trim()
+                .trim_matches(|c| c == '"' || c == '<' || c == '>')
+                .to_string();
             if !seen.insert(name.clone()) {
                 continue; // include guard
             }
-            let inc = lookup(&format!("shaders/{name}")).ok_or_else(|| format!("missing include {name}"))?;
+            let inc = lookup(&format!("shaders/{name}"))
+                .ok_or_else(|| format!("missing include {name}"))?;
             out.push_str(&inline_includes(&inc, lookup, depth + 1, seen)?);
             out.push('\n');
         } else {
@@ -83,7 +92,10 @@ pub fn scan_declarations(src: &str) -> (Vec<ComboDecl>, Vec<UniformDecl>) {
     let mut uniforms = Vec::new();
     for line in src.lines() {
         let t = line.trim();
-        if let Some(rest) = t.strip_prefix("// [COMBO]").or_else(|| t.strip_prefix("// [COMBO_OFF]")) {
+        if let Some(rest) = t
+            .strip_prefix("// [COMBO]")
+            .or_else(|| t.strip_prefix("// [COMBO_OFF]"))
+        {
             if let Ok(v) = serde_json::from_str::<Value>(rest.trim()) {
                 if let Some(c) = v.get("combo").and_then(|c| c.as_str()) {
                     combos.push(ComboDecl {
@@ -102,11 +114,22 @@ pub fn scan_declarations(src: &str) -> (Vec<ComboDecl>, Vec<UniformDecl>) {
             };
             let decl = decl.trim().trim_end_matches(';').trim();
             let mut parts = decl.split_whitespace();
-            let (Some(ty), Some(name)) = (parts.next(), parts.next()) else { continue };
-            let name = name.split('[').next().unwrap_or(name).trim_end_matches(';').to_string();
+            let (Some(ty), Some(name)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            let name = name
+                .split('[')
+                .next()
+                .unwrap_or(name)
+                .trim_end_matches(';')
+                .to_string();
             let annotation = comment.and_then(|c| serde_json::from_str::<Value>(c).ok());
             if !uniforms.iter().any(|u: &UniformDecl| u.name == name) {
-                uniforms.push(UniformDecl { ty: ty.to_string(), name, annotation });
+                uniforms.push(UniformDecl {
+                    ty: ty.to_string(),
+                    name,
+                    annotation,
+                });
             }
         }
     }
@@ -150,7 +173,9 @@ const PRELUDE: &str = r#"
 #define atan lw_atan
 #define lessThan(a, b) ((a) < (b))
 #define greaterThan(a, b) ((a) > (b))
+#ifndef LW_AUTHORED_SCALAR_MOD
 float lw_mod(float x, float y) { return x - y * floor(x / y); }
+#endif
 float2 lw_mod(float2 x, float2 y) { return x - y * floor(x / y); }
 float3 lw_mod(float3 x, float3 y) { return x - y * floor(x / y); }
 float4 lw_mod(float4 x, float4 y) { return x - y * floor(x / y); }
@@ -183,7 +208,9 @@ pub fn fix_scalar_constructors(src: &str) -> String {
     let b: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len());
     let mut i = 0;
-    let types = ["vec2", "vec3", "vec4", "ivec2", "ivec3", "ivec4", "float2", "float3", "float4"];
+    let types = [
+        "vec2", "vec3", "vec4", "ivec2", "ivec3", "ivec4", "float2", "float3", "float4",
+    ];
     while i < b.len() {
         let mut matched = None;
         if i == 0 || !is_ident(b[i - 1]) {
@@ -194,7 +221,10 @@ pub fn fix_scalar_constructors(src: &str) -> String {
                     while j < b.len() && b[j] == ' ' {
                         j += 1;
                     }
-                    if j < b.len() && b[j] == '(' && (i + tl.len() >= b.len() || !is_ident(b[i + tl.len()])) {
+                    if j < b.len()
+                        && b[j] == '('
+                        && (i + tl.len() >= b.len() || !is_ident(b[i + tl.len()]))
+                    {
                         // find matching paren and count top-level commas
                         let mut depth = 0;
                         let mut commas = 0;
@@ -270,13 +300,21 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &VaryingSlots) -> Trans
     let mut next_extra_sampler = 8u32;
     for line in pre.lines() {
         let s = line.trim();
-        if s.starts_with("#version") || s.starts_with("#extension") || s.starts_with("precision ") || s.starts_with("#line") {
+        if s.starts_with("#version")
+            || s.starts_with("#extension")
+            || s.starts_with("precision ")
+            || s.starts_with("#line")
+        {
             continue;
         }
         let decl = |kw: &str| -> Option<(String, String)> {
             let rest = s.strip_prefix(kw)?.trim().trim_end_matches(';').trim();
             // D3DPreprocess re-tokenizes: "v [ 4 ]" → "v[4]".
-            let rest = rest.replace(" [ ", "[").replace(" [", "[").replace("[ ", "[").replace(" ]", "]");
+            let rest = rest
+                .replace(" [ ", "[")
+                .replace(" [", "[")
+                .replace("[ ", "[")
+                .replace(" ]", "]");
             let mut p = rest.split_whitespace();
             let ty = p.next()?.to_string();
             let name = p.next()?.trim_end_matches(';').to_string();
@@ -297,7 +335,14 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &VaryingSlots) -> Trans
         }
         if let Some((ty, name)) = decl("uniform ") {
             if ty == "sampler2D" || ty == "samplerCube" || ty == "sampler2DComparison" {
-                let digits: String = name.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
+                let digits: String = name
+                    .chars()
+                    .rev()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
                 let slot = if name.starts_with("g_Texture") && !digits.is_empty() {
                     digits.parse().unwrap_or(0)
                 } else {
@@ -333,6 +378,25 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &VaryingSlots) -> Trans
     if has_inverse_fn(&body) {
         h.push_str("#define LW_HAS_INVERSE 1\n");
     }
+    // Keep author-defined scalar mod semantics without removing vector overloads.
+    if body.lines().any(|line| {
+        let Some((name, args)) = line.split_once('(') else {
+            return false;
+        };
+        if !name.split_whitespace().eq(["float", "mod"]) {
+            return false;
+        }
+        let Some((args, rest)) = args.split_once(')') else {
+            return false;
+        };
+        !rest.trim_start().starts_with(';')
+            && args
+                .split(',')
+                .map(|a| a.split_whitespace().next())
+                .eq([Some("float"), Some("float")])
+    }) {
+        h.push_str("#define LW_AUTHORED_SCALAR_MOD 1\n");
+    }
     h.push_str(PRELUDE);
     let uses_fragcoord = body.contains("gl_FragCoord");
     match stage {
@@ -362,8 +426,15 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &VaryingSlots) -> Trans
             }
             h.push_str("    lw_glsl_main();\n");
             h.push_str("    LW_VSOut o = (LW_VSOut)0;\n    o.lw_pos = gl_Position;\n");
-            for (_, name, _) in &t.varyings {
-                h.push_str(&format!("    o.{name} = {name};\n"));
+            for (ty, name, count) in &t.varyings {
+                if ty == "float" && *count == 32 {
+                    for k in 0..32 {
+                        let (reg, lane) = (k / 4, k % 4);
+                        h.push_str(&format!("    o.{name}[{reg}][{lane}] = {name}[{k}];\n"));
+                    }
+                } else {
+                    h.push_str(&format!("    o.{name} = {name};\n"));
+                }
             }
             h.push_str("    return o;\n}\n");
         }
@@ -380,8 +451,15 @@ pub fn translate(pre: &str, stage: Stage, varying_slots: &VaryingSlots) -> Trans
             if uses_fragcoord {
                 h.push_str("    gl_FragCoord = i.lw_pos;\n");
             }
-            for (_, name, _) in &t.varyings {
-                h.push_str(&format!("    {name} = i.{name};\n"));
+            for (ty, name, count) in &t.varyings {
+                if ty == "float" && *count == 32 {
+                    for k in 0..32 {
+                        let (reg, lane) = (k / 4, k % 4);
+                        h.push_str(&format!("    {name}[{k}] = i.{name}[{reg}][{lane}];\n"));
+                    }
+                } else {
+                    h.push_str(&format!("    {name} = i.{name};\n"));
+                }
             }
             h.push_str("    gl_FragColor = float4(0.0, 0.0, 0.0, 1.0);\n    lw_glsl_main();\n    return gl_FragColor;\n}\n");
         }
@@ -401,14 +479,28 @@ fn varying_struct_members(own: &[(String, String, u32)], slots: &VaryingSlots) -
             Some((t, n, c)) => (t.clone(), (*c).max(*cnt), n.clone()),
             None => (ty.clone(), *cnt, format!("lw_unused_{name}")),
         };
-        let arr = if cnt > 1 { format!("[{cnt}]") } else { String::new() };
+        // HLSL puts each scalar array element in a separate interpolator. Pack
+        // the 32 spectrum bins into eight registers, preserving every component.
+        if ty == "float" && cnt == 32 {
+            out.push_str(&format!("    float4 {member}[8] : TEXCOORD{slot};\n"));
+            continue;
+        }
+        let arr = if cnt > 1 {
+            format!("[{cnt}]")
+        } else {
+            String::new()
+        };
         out.push_str(&format!("    {ty} {member}{arr} : TEXCOORD{slot};\n"));
     }
     // Varyings missing from the slot table (should not happen) keep working, after the shared ones.
     let mut extra = slots.values().map(|(s, _, c)| s + c).max().unwrap_or(0);
     for (ty, name, n) in own {
         if !slots.contains_key(name) {
-            let arr = if *n > 1 { format!("[{n}]") } else { String::new() };
+            let arr = if *n > 1 {
+                format!("[{n}]")
+            } else {
+                String::new()
+            };
             out.push_str(&format!("    {ty} {name}{arr} : TEXCOORD{extra};\n"));
             extra += (*n).max(1);
         }
@@ -423,8 +515,17 @@ pub fn varying_slots(stages: &[&str]) -> VaryingSlots {
         for line in pre.lines() {
             let s = line.trim();
             if let Some(rest) = s.strip_prefix("varying ") {
-                let rest = rest.replace(" [ ", "[").replace(" [", "[").replace("[ ", "[").replace(" ]", "]");
-                let toks: Vec<&str> = rest.trim().trim_end_matches(';').trim().split_whitespace().collect();
+                let rest = rest
+                    .replace(" [ ", "[")
+                    .replace(" [", "[")
+                    .replace("[ ", "[")
+                    .replace(" ]", "]");
+                let toks: Vec<&str> = rest
+                    .trim()
+                    .trim_end_matches(';')
+                    .trim()
+                    .split_whitespace()
+                    .collect();
                 if toks.len() >= 2 {
                     let (base, cnt) = split_array(toks[toks.len() - 1].trim_end_matches(';'));
                     let ty = toks[toks.len() - 2].to_string();
@@ -437,15 +538,23 @@ pub fn varying_slots(stages: &[&str]) -> VaryingSlots {
     let mut slots = VaryingSlots::new();
     let mut next = 0;
     for (n, (cnt, ty)) in names {
+        let width = if ty == "float" && cnt == 32 { 8 } else { cnt };
         slots.insert(n, (next, ty, cnt));
-        next += cnt;
+        next += width;
     }
     slots
 }
 
 fn split_array(name: &str) -> (String, u32) {
     match name.find('[') {
-        Some(i) => (name[..i].to_string(), name[i + 1..].trim_end_matches(']').trim().parse().unwrap_or(1)),
+        Some(i) => (
+            name[..i].to_string(),
+            name[i + 1..]
+                .trim_end_matches(']')
+                .trim()
+                .parse()
+                .unwrap_or(1),
+        ),
         None => (name.to_string(), 1),
     }
 }
@@ -454,7 +563,11 @@ fn split_array(name: &str) -> (String, u32) {
 fn has_inverse_fn(src: &str) -> bool {
     src.lines().any(|l| {
         let t = l.trim_start();
-        (t.starts_with("mat3 ") || t.starts_with("mat2 ") || t.starts_with("mat4 ") || t.starts_with("float3x3 ")) && (t.contains(" inverse(") || t.contains(" inverse ("))
+        (t.starts_with("mat3 ")
+            || t.starts_with("mat2 ")
+            || t.starts_with("mat4 ")
+            || t.starts_with("float3x3 "))
+            && (t.contains(" inverse(") || t.contains(" inverse ("))
     })
 }
 
@@ -479,28 +592,62 @@ fn replace_ident(src: &str, from: &str, to: &str) -> String {
     out
 }
 
-pub fn preprocess(src: &str, name: &str, defines: &BTreeMap<String, i32>) -> Result<String, String> {
+pub fn preprocess(
+    src: &str,
+    name: &str,
+    defines: &BTreeMap<String, i32>,
+) -> Result<String, String> {
     let mut macro_store: Vec<(std::ffi::CString, std::ffi::CString)> = defines
         .iter()
-        .map(|(k, v)| (std::ffi::CString::new(k.as_str()).unwrap(), std::ffi::CString::new(v.to_string()).unwrap()))
+        .map(|(k, v)| {
+            (
+                std::ffi::CString::new(k.as_str()).unwrap(),
+                std::ffi::CString::new(v.to_string()).unwrap(),
+            )
+        })
         .collect();
     // GLSL shaders may test for these.
-    macro_store.push((std::ffi::CString::new("HLSL").unwrap(), std::ffi::CString::new("1").unwrap()));
+    macro_store.push((
+        std::ffi::CString::new("HLSL").unwrap(),
+        std::ffi::CString::new("1").unwrap(),
+    ));
     let mut macros: Vec<D3D_SHADER_MACRO> = macro_store
         .iter()
-        .map(|(k, v)| D3D_SHADER_MACRO { Name: PCSTR(k.as_ptr() as *const u8), Definition: PCSTR(v.as_ptr() as *const u8) })
+        .map(|(k, v)| D3D_SHADER_MACRO {
+            Name: PCSTR(k.as_ptr() as *const u8),
+            Definition: PCSTR(v.as_ptr() as *const u8),
+        })
         .collect();
     macros.push(D3D_SHADER_MACRO::default());
     let name_c = std::ffi::CString::new(name).unwrap();
     let mut out: Option<ID3DBlob> = None;
     let mut errs: Option<ID3DBlob> = None;
     let r = unsafe {
-        D3DPreprocess(src.as_ptr() as *const _, src.len(), PCSTR(name_c.as_ptr() as *const u8), Some(macros.as_ptr()), None, &mut out, Some(&mut errs))
+        D3DPreprocess(
+            src.as_ptr() as *const _,
+            src.len(),
+            PCSTR(name_c.as_ptr() as *const u8),
+            Some(macros.as_ptr()),
+            None,
+            &mut out,
+            Some(&mut errs),
+        )
     };
-    let blob = |b: &ID3DBlob| unsafe { String::from_utf8_lossy(std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize())).into_owned() };
+    let blob = |b: &ID3DBlob| unsafe {
+        String::from_utf8_lossy(std::slice::from_raw_parts(
+            b.GetBufferPointer() as *const u8,
+            b.GetBufferSize(),
+        ))
+        .into_owned()
+    };
     match r {
-        Ok(()) => Ok(blob(out.as_ref().unwrap()).trim_end_matches('\0').to_string()),
-        Err(e) => Err(format!("preprocess {name}: {e} {}", errs.map(|b| blob(&b)).unwrap_or_default())),
+        Ok(()) => Ok(blob(out.as_ref().unwrap())
+            .trim_end_matches('\0')
+            .to_string()),
+        Err(e) => Err(format!(
+            "preprocess {name}: {e} {}",
+            errs.map(|b| blob(&b)).unwrap_or_default()
+        )),
     }
 }
 
@@ -523,14 +670,22 @@ pub struct StageCb {
 fn reflect_globals(gfx: &Gfx, code: &[u8]) -> Result<StageCb, String> {
     unsafe {
         let mut raw: *mut std::ffi::c_void = std::ptr::null_mut();
-        D3DReflect(code.as_ptr() as *const _, code.len(), &ID3D11ShaderReflection::IID, &mut raw).map_err(werr("D3DReflect"))?;
+        D3DReflect(
+            code.as_ptr() as *const _,
+            code.len(),
+            &ID3D11ShaderReflection::IID,
+            &mut raw,
+        )
+        .map_err(werr("D3DReflect"))?;
         let refl = ID3D11ShaderReflection::from_raw(raw);
         let mut desc = D3D11_SHADER_DESC::default();
         refl.GetDesc(&mut desc).map_err(werr("reflect desc"))?;
         let mut vars = HashMap::new();
         let mut size = 0;
         for i in 0..desc.ConstantBuffers {
-            let Some(cb) = refl.GetConstantBufferByIndex(i) else { continue };
+            let Some(cb) = refl.GetConstantBufferByIndex(i) else {
+                continue;
+            };
             let mut cd = D3D11_SHADER_BUFFER_DESC::default();
             if cb.GetDesc(&mut cd).is_err() {
                 continue;
@@ -541,7 +696,9 @@ fn reflect_globals(gfx: &Gfx, code: &[u8]) -> Result<StageCb, String> {
             }
             size = cd.Size;
             for v in 0..cd.Variables {
-                let Some(var) = cb.GetVariableByIndex(v) else { continue };
+                let Some(var) = cb.GetVariableByIndex(v) else {
+                    continue;
+                };
                 let mut vd = D3D11_SHADER_VARIABLE_DESC::default();
                 if var.GetDesc(&mut vd).is_err() {
                     continue;
@@ -552,7 +709,13 @@ fn reflect_globals(gfx: &Gfx, code: &[u8]) -> Result<StageCb, String> {
                 }
                 vars.insert(
                     vd.Name.to_string().unwrap_or_default(),
-                    CbVar { offset: vd.StartOffset, size: vd.Size, rows: td.Rows.max(1), cols: td.Columns.max(1), elements: td.Elements },
+                    CbVar {
+                        offset: vd.StartOffset,
+                        size: vd.Size,
+                        rows: td.Rows.max(1),
+                        cols: td.Columns.max(1),
+                        elements: td.Elements,
+                    },
                 );
             }
         }
@@ -565,7 +728,9 @@ fn reflect_globals(gfx: &Gfx, code: &[u8]) -> Result<StageCb, String> {
                 ..Default::default()
             };
             let mut b = None;
-            gfx.device.CreateBuffer(&bd, None, Some(&mut b)).map_err(werr("CreateBuffer($Globals)"))?;
+            gfx.device
+                .CreateBuffer(&bd, None, Some(&mut b))
+                .map_err(werr("CreateBuffer($Globals)"))?;
             b
         } else {
             None
@@ -594,21 +759,29 @@ fn compile_hlsl(src: &str, name: &str, entry: &str, target: &str) -> Result<Vec<
             None,
             PCSTR(entry_c.as_ptr() as *const u8),
             PCSTR(target_c.as_ptr() as *const u8),
-            D3DCOMPILE_OPTIMIZATION_LEVEL1 | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR | D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY,
+            D3DCOMPILE_OPTIMIZATION_LEVEL1
+                | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR
+                | D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY,
             0,
             &mut code,
             Some(&mut errs),
         )
     };
-    let bytes = |b: &ID3DBlob| unsafe { std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()).to_vec() };
+    let bytes = |b: &ID3DBlob| unsafe {
+        std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()).to_vec()
+    };
+    let msg = errs
+        .map(|b| String::from_utf8_lossy(&bytes(&b)).into_owned())
+        .unwrap_or_default();
+    let msg = msg.trim_end_matches(['\0', '\r', '\n']);
     match r {
-        Ok(()) => Ok(bytes(code.as_ref().unwrap())),
-        Err(_) => {
-            let msg = errs.map(|b| String::from_utf8_lossy(&bytes(&b)).into_owned()).unwrap_or_default();
-            // First error line is enough for logs.
-            let first = msg.lines().find(|l| l.contains("error")).unwrap_or(msg.lines().next().unwrap_or("")).to_string();
-            Err(format!("{name}: {first}"))
+        Ok(()) => {
+            if !msg.is_empty() {
+                crate::warn!("compile {name}:{entry}: {msg}");
+            }
+            Ok(bytes(code.as_ref().unwrap()))
         }
+        Err(e) => Err(format!("compile {name}:{entry} failed: {e} {msg}")),
     }
 }
 
@@ -632,9 +805,14 @@ pub struct ShaderSource {
 }
 
 /// Load `shaders/<name>.vert/.frag` with includes inlined.
-pub fn load_source(lookup: &dyn Fn(&str) -> Option<String>, name: &str) -> Result<ShaderSource, String> {
-    let vert_raw = lookup(&format!("shaders/{name}.vert")).ok_or_else(|| format!("missing shaders/{name}.vert"))?;
-    let frag_raw = lookup(&format!("shaders/{name}.frag")).ok_or_else(|| format!("missing shaders/{name}.frag"))?;
+pub fn load_source(
+    lookup: &dyn Fn(&str) -> Option<String>,
+    name: &str,
+) -> Result<ShaderSource, String> {
+    let vert_raw = lookup(&format!("shaders/{name}.vert"))
+        .ok_or_else(|| format!("missing shaders/{name}.vert"))?;
+    let frag_raw = lookup(&format!("shaders/{name}.frag"))
+        .ok_or_else(|| format!("missing shaders/{name}.frag"))?;
     let vert = inline_includes(&vert_raw, lookup, 0, &mut BTreeSet::new())?;
     let frag = inline_includes(&frag_raw, lookup, 0, &mut BTreeSet::new())?;
     let (mut combos, mut uniforms) = scan_declarations(&vert);
@@ -649,12 +827,65 @@ pub fn load_source(lookup: &dyn Fn(&str) -> Option<String>, name: &str) -> Resul
             uniforms.push(u);
         }
     }
-    Ok(ShaderSource { vert, frag, combos, uniforms })
+    Ok(ShaderSource {
+        vert,
+        frag,
+        combos,
+        uniforms,
+    })
 }
 
-pub fn build_program(gfx: &Gfx, name: &str, src: &ShaderSource, combos: &BTreeMap<String, i32>) -> Result<Program, String> {
+pub fn build_program(
+    gfx: &Gfx,
+    name: &str,
+    src: &ShaderSource,
+    combos: &BTreeMap<String, i32>,
+) -> Result<Program, String> {
     let vpre = preprocess(&src.vert, &format!("{name}.vert"), combos)?;
     let fpre = preprocess(&src.frag, &format!("{name}.frag"), combos)?;
+    // Normalize only the known preprocessed signatures. Preserve compiler diagnostics
+    // for other variants; never change the files in the asset or Workshop directories.
+    let vpre = match name {
+        "effects/fluidsimulation_clear" => {
+            vpre.replace("pow ( u_Pressure ,", "pow ( abs(u_Pressure) ,")
+        }
+        "workshop/2799421411/effects/audio_responsive_oscilloscope" => vpre.replace(
+            "pow ( balance * amplitude ,",
+            "pow ( abs(balance * amplitude) ,",
+        ),
+        _ => vpre,
+    };
+    let fpre = match name {
+        "workshop/2799421411/effects/audio_responsive_oscilloscope" => fpre.replace(
+            "( v_TexCoord - 0.5 ) * vec2 ( ratio",
+            "( v_TexCoord.xy - 0.5 ) * vec2 ( ratio",
+        ),
+        "effects/depthparallax" if fpre.contains("float numLayers = 24 ;") => fpre.replace(
+            "for ( float i = 0.0 ; currentLayerDepth",
+            "[unroll(24)] for ( float i = 0.0 ; currentLayerDepth",
+        ),
+        "effects/lightshafts" => {
+            fpre.replace("pow ( fx , g_Exponent", "pow ( abs(fx) , g_Exponent")
+        }
+        "effects/pulse" => fpre.replace("pow ( pulse , g_Power", "pow ( abs(pulse) , g_Power"),
+        "effects/shimmer" => fpre
+            .replace("rotateVec2 ( v_TexCoord ,", "rotateVec2 ( v_TexCoord.xy ,")
+            .replace(
+                "vec3 shimmerColor = texSample2D ( g_Texture3 , frac ( shimmerCoord ) ) ;",
+                "vec3 shimmerColor = texSample2D ( g_Texture3 , frac ( shimmerCoord ) ).rgb ;",
+            ),
+        "workshop/2545066564/effects/water_caustics"
+            if vpre.contains("varying vec4 v_TexCoord") && fpre.contains("v_TexCoord . zw") =>
+        {
+            fpre.replace("varying vec2 v_TexCoord", "varying vec4 v_TexCoord")
+                .replace("pow ( c , 1.4 )", "pow ( abs(c) , 1.4 )")
+                .replace(
+                    "texSample2D ( g_Texture0 , v_TexCoord )",
+                    "texSample2D ( g_Texture0 , v_TexCoord.xy )",
+                )
+        }
+        _ => fpre,
+    };
     // Shared varying slot assignment (by name) so VS outputs link to PS inputs.
     let slots = varying_slots(&[&vpre, &fpre]);
     let vt = translate(&vpre, Stage::Vertex, &slots);
@@ -664,8 +895,12 @@ pub fn build_program(gfx: &Gfx, name: &str, src: &ShaderSource, combos: &BTreeMa
     let mut vs = None;
     let mut ps = None;
     unsafe {
-        gfx.device.CreateVertexShader(&vcode, None, Some(&mut vs)).map_err(werr("CreateVertexShader"))?;
-        gfx.device.CreatePixelShader(&fcode, None, Some(&mut ps)).map_err(werr("CreatePixelShader"))?;
+        gfx.device
+            .CreateVertexShader(&vcode, None, Some(&mut vs))
+            .map_err(werr("CreateVertexShader"))?;
+        gfx.device
+            .CreatePixelShader(&fcode, None, Some(&mut ps))
+            .map_err(werr("CreatePixelShader"))?;
     }
     let mut samplers = vt.samplers.clone();
     samplers.extend(ft.samplers.clone());
@@ -689,10 +924,17 @@ pub fn value_to_floats(v: &Value) -> Option<Vec<f32>> {
         Value::Number(n) => Some(vec![n.as_f64()? as f32]),
         Value::Bool(b) => Some(vec![if *b { 1.0 } else { 0.0 }]),
         Value::String(s) => {
-            let v: Vec<f32> = s.split_whitespace().filter_map(|p| p.parse().ok()).collect();
+            let v: Vec<f32> = s
+                .split_whitespace()
+                .filter_map(|p| p.parse().ok())
+                .collect();
             (!v.is_empty()).then_some(v)
         }
-        Value::Array(a) => Some(a.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect()),
+        Value::Array(a) => Some(
+            a.iter()
+                .filter_map(|x| x.as_f64().map(|f| f as f32))
+                .collect(),
+        ),
         _ => None,
     }
 }
@@ -734,7 +976,11 @@ impl Program {
                 } else {
                     for c in 0..comps.min(vals.len().max(1)) {
                         // Broadcast scalars into vectors (e.g. "1" for a vec3 colour).
-                        let f = if vals.len() == 1 { vals[0] } else { vals.get(c).copied().unwrap_or(0.0) };
+                        let f = if vals.len() == 1 {
+                            vals[0]
+                        } else {
+                            vals.get(c).copied().unwrap_or(0.0)
+                        };
                         let off = var.offset as usize + c * 4;
                         if off + 4 <= data.len() {
                             data[off..off + 4].copy_from_slice(&f.to_le_bytes());
@@ -752,7 +998,11 @@ impl Program {
             }
             unsafe {
                 let mut m = D3D11_MAPPED_SUBRESOURCE::default();
-                if gfx.ctx.Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m)).is_ok() {
+                if gfx
+                    .ctx
+                    .Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m))
+                    .is_ok()
+                {
                     std::ptr::copy_nonoverlapping(data.as_ptr(), m.pData as *mut u8, data.len());
                     gfx.ctx.Unmap(buf, 0);
                 }
@@ -776,11 +1026,20 @@ mod tests {
 
     #[test]
     fn scalar_constructors() {
-        assert_eq!(fix_scalar_constructors("vec3 a = vec3(1.0);"), "vec3 a = ((float3)(1.0));");
+        assert_eq!(
+            fix_scalar_constructors("vec3 a = vec3(1.0);"),
+            "vec3 a = ((float3)(1.0));"
+        );
         assert_eq!(fix_scalar_constructors("vec3(1, 2, 3)"), "vec3(1, 2, 3)");
-        assert_eq!(fix_scalar_constructors("vec2(f(a, b))"), "((float2)(f(a, b)))");
+        assert_eq!(
+            fix_scalar_constructors("vec2(f(a, b))"),
+            "((float2)(f(a, b)))"
+        );
         assert_eq!(fix_scalar_constructors("myvec2(x)"), "myvec2(x)");
-        assert_eq!(fix_scalar_constructors("vec4(vec3(x), 1)"), "vec4(((float3)(x)), 1)");
+        assert_eq!(
+            fix_scalar_constructors("vec4(vec3(x), 1)"),
+            "vec4(((float3)(x)), 1)"
+        );
     }
 
     #[test]
@@ -790,7 +1049,14 @@ mod tests {
                    uniform sampler2D g_Texture1; // {\"combo\":\"MASK\",\"mode\":\"opacitymask\"}\n\
                    uniform vec4 g_Arr[4];\n";
         let (c, u) = scan_declarations(src);
-        assert_eq!(c, vec![ComboDecl { combo: "MODE".into(), default: 2, material: Some("ui_x".into()) }]);
+        assert_eq!(
+            c,
+            vec![ComboDecl {
+                combo: "MODE".into(),
+                default: 2,
+                material: Some("ui_x".into())
+            }]
+        );
         assert_eq!(u.len(), 3);
         assert_eq!(u[0].material_key(), Some("speed"));
         assert_eq!(u[0].label(), Some("ui_speed"));
@@ -805,10 +1071,39 @@ mod tests {
             "shaders/b.h" => Some("B".to_string()),
             _ => None,
         };
-        let out = inline_includes("#include \"a.h\"\n#include \"b.h\"\nMAIN", &lookup, 0, &mut BTreeSet::new()).unwrap();
+        let out = inline_includes(
+            "#include \"a.h\"\n#include \"b.h\"\nMAIN",
+            &lookup,
+            0,
+            &mut BTreeSet::new(),
+        )
+        .unwrap();
         assert_eq!(out.matches('B').count(), 1);
         assert!(out.contains('A') && out.contains("MAIN"));
         assert!(inline_includes("#include \"zzz.h\"", &lookup, 0, &mut BTreeSet::new()).is_err());
+    }
+
+    #[test]
+    fn compile_reports_all_diagnostics() {
+        let error = compile_hlsl(
+            "float4 main() : SV_Target { float x = float2(1,2); return missing_variable; }",
+            "diagnostics",
+            "main",
+            "ps_5_0",
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("warning") && error.contains("missing_variable"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn authored_scalar_mod_can_coexist_with_vector_mod() {
+        let source = "float mod(float a, float b) { return a - b * floor(a / b); }\n\
+                      void main() { gl_FragColor = mod(vec4(2.0), 3.0) * mod(5.0, 3.0); }";
+        let ft = translate(source, Stage::Pixel, &varying_slots(&[source]));
+        compile_hlsl(&ft.hlsl, "scalar-mod", "lw_ps_main", "ps_5_0").unwrap();
     }
 
     #[test]
@@ -817,7 +1112,12 @@ mod tests {
                     void main() { gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix); v_TexCoord = a_TexCoord; }\n";
         let frag = "uniform sampler2D g_Texture0;\nuniform float g_Time;\nuniform vec3 g_Tint;\nvarying vec2 v_TexCoord;\nconst float K = 2.0;\n\
                     void main() { vec4 c = texSample2D(g_Texture0, v_TexCoord + vec2(mod(g_Time, 1.0), 0)); gl_FragColor = c * vec4(g_Tint, 1) * K + vec4(0.0); }\n";
-        let src = ShaderSource { vert: vert.into(), frag: frag.into(), combos: vec![], uniforms: vec![] };
+        let src = ShaderSource {
+            vert: vert.into(),
+            frag: frag.into(),
+            combos: vec![],
+            uniforms: vec![],
+        };
         let defs = BTreeMap::new();
         let vpre = preprocess(&src.vert, "t.vert", &defs).unwrap();
         let fpre = preprocess(&src.frag, "t.frag", &defs).unwrap();
@@ -825,8 +1125,10 @@ mod tests {
         let vt = translate(&vpre, Stage::Vertex, &slots);
         let ft = translate(&fpre, Stage::Pixel, &slots);
         assert_eq!(ft.samplers.get("g_Texture0"), Some(&0));
-        compile_hlsl(&vt.hlsl, "t.vert", "lw_vs_main", "vs_5_0").unwrap_or_else(|e| panic!("{e}\n{}", vt.hlsl));
-        compile_hlsl(&ft.hlsl, "t.frag", "lw_ps_main", "ps_5_0").unwrap_or_else(|e| panic!("{e}\n{}", ft.hlsl));
+        compile_hlsl(&vt.hlsl, "t.vert", "lw_vs_main", "vs_5_0")
+            .unwrap_or_else(|e| panic!("{e}\n{}", vt.hlsl));
+        compile_hlsl(&ft.hlsl, "t.frag", "lw_ps_main", "ps_5_0")
+            .unwrap_or_else(|e| panic!("{e}\n{}", ft.hlsl));
     }
 
     /// Regression: a varying declared only in the VS must not shift the PS input registers.
@@ -844,10 +1146,18 @@ mod tests {
         let members = |h: &str, s: &str| -> Vec<String> {
             let st = &h[h.find(s).unwrap()..];
             let st = &st[..st.find("};").unwrap()];
-            st.lines().filter_map(|l| l.split(':').nth(1)).map(|x| x.trim().trim_end_matches(';').to_string()).collect()
+            st.lines()
+                .filter_map(|l| l.split(':').nth(1))
+                .map(|x| x.trim().trim_end_matches(';').to_string())
+                .collect()
         };
-        assert_eq!(members(&vt.hlsl, "struct LW_VSOut"), members(&ft.hlsl, "struct LW_PSIn"));
-        compile_hlsl(&vt.hlsl, "t.vert", "lw_vs_main", "vs_5_0").unwrap_or_else(|e| panic!("{e}\n{}", vt.hlsl));
-        compile_hlsl(&ft.hlsl, "t.frag", "lw_ps_main", "ps_5_0").unwrap_or_else(|e| panic!("{e}\n{}", ft.hlsl));
+        assert_eq!(
+            members(&vt.hlsl, "struct LW_VSOut"),
+            members(&ft.hlsl, "struct LW_PSIn")
+        );
+        compile_hlsl(&vt.hlsl, "t.vert", "lw_vs_main", "vs_5_0")
+            .unwrap_or_else(|e| panic!("{e}\n{}", vt.hlsl));
+        compile_hlsl(&ft.hlsl, "t.frag", "lw_ps_main", "ps_5_0")
+            .unwrap_or_else(|e| panic!("{e}\n{}", ft.hlsl));
     }
 }

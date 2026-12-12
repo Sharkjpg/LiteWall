@@ -32,6 +32,14 @@ pub trait Content {
     /// Called after content has been paused for a while: drop heavyweight resources
     /// (decoders) that can be recreated on resume.
     fn trim(&mut self) {}
+    /// Only standalone players can migrate after releasing all device resources.
+    fn video(&mut self) -> Option<&mut crate::media::video::VideoPlayer> {
+        None
+    }
+    /// Keep the previous composed frame visible until a resumed source has pixels.
+    fn ready(&self) -> bool {
+        true
+    }
     /// Seconds of content time for shader animation.
     fn time(&self, _now: Instant) -> f32 {
         0.0
@@ -47,7 +55,10 @@ pub struct Clock {
 
 impl Clock {
     pub fn new(now: Instant) -> Clock {
-        Clock { origin: now, paused_at: None }
+        Clock {
+            origin: now,
+            paused_at: None,
+        }
     }
     pub fn elapsed(&self, now: Instant) -> Duration {
         let t = self.paused_at.map_or(now, |p| p.min(now));

@@ -1,8 +1,8 @@
 //! LiteWall command line client.
 
+use litewall::ipc::start_daemon;
 use serde_json::{json, Value};
 use std::path::Path;
-use litewall::ipc::start_daemon;
 
 const USAGE: &str = "LiteWall - native live wallpaper engine
 
@@ -25,7 +25,8 @@ fn send(req: Value, autostart: bool) -> Result<Value, String> {
     if autostart {
         start_daemon()?;
     }
-    litewall::ipc::request(&req).map_err(|_| "LiteWall daemon is not running (try `litewall start`)".to_string())
+    litewall::ipc::request(&req)
+        .map_err(|_| "LiteWall daemon is not running (try `litewall start`)".to_string())
 }
 
 fn abs(p: &str) -> String {
@@ -36,7 +37,9 @@ fn abs(p: &str) -> String {
     if path.is_absolute() {
         p.to_string()
     } else {
-        std::env::current_dir().map(|d| d.join(path).to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string())
+        std::env::current_dir()
+            .map(|d| d.join(path).to_string_lossy().into_owned())
+            .unwrap_or_else(|_| p.to_string())
     }
 }
 
@@ -48,15 +51,24 @@ fn print_resp(v: &Value) -> i32 {
             eprintln!("error: {m}");
         }
     }
-    if v["ok"].as_bool() == Some(true) { 0 } else { 1 }
+    if v["ok"].as_bool() == Some(true) {
+        0
+    } else {
+        1
+    }
 }
 
 fn print_status(v: &Value, full: bool) {
     if full {
         println!(
             "LiteWall pid {}  gpu: {}  {}  uptime {}s",
-            v["pid"], v["gpu"].as_str().unwrap_or("?"),
-            if v["paused"].as_bool() == Some(true) { "PAUSED" } else { "running" },
+            v["pid"],
+            v["gpu"].as_str().unwrap_or("?"),
+            if v["paused"].as_bool() == Some(true) {
+                "PAUSED"
+            } else {
+                "running"
+            },
             v["uptime_s"]
         );
         println!(
@@ -69,8 +81,16 @@ fn print_status(v: &Value, full: bool) {
         let size = &m["size"];
         println!(
             "{}: {:<9} {}x{} @{}Hz{}  {}",
-            m["index"], m["device"].as_str().unwrap_or(""), size[0], size[1], m["refresh_hz"],
-            if m["primary"].as_bool() == Some(true) { " (primary)" } else { "" },
+            m["index"],
+            m["device"].as_str().unwrap_or(""),
+            size[0],
+            size[1],
+            m["refresh_hz"],
+            if m["primary"].as_bool() == Some(true) {
+                " (primary)"
+            } else {
+                ""
+            },
             m["wallpaper"].as_str().unwrap_or("-")
         );
         if full {
@@ -92,15 +112,34 @@ fn print_status(v: &Value, full: bool) {
 }
 
 fn run(args: &[String]) -> Result<i32, String> {
-    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
     let has = |name: &str| args.iter().any(|a| a == name);
     let pos: Vec<&String> = {
         let mut v = Vec::new();
         let mut skip = false;
         for a in args.iter().skip(1) {
-            if skip { skip = false; continue; }
-            if a == "--fit" || a == "--type" || a == "--count" || a == "--out" || a == "--ids" || a == "--settle" { skip = true; continue; }
-            if a.starts_with("--") { continue; }
+            if skip {
+                skip = false;
+                continue;
+            }
+            if a == "--fit"
+                || a == "--type"
+                || a == "--count"
+                || a == "--out"
+                || a == "--ids"
+                || a == "--settle"
+            {
+                skip = true;
+                continue;
+            }
+            if a.starts_with("--") {
+                continue;
+            }
             v.push(a);
         }
         v
@@ -112,7 +151,9 @@ fn run(args: &[String]) -> Result<i32, String> {
     match cmd {
         "set" => {
             if pos.len() < 3 {
-                return Err("usage: litewall set <monitor> <path> [--fit cover|contain|stretch]".into());
+                return Err(
+                    "usage: litewall set <monitor> <path> [--fit cover|contain|stretch]".into(),
+                );
             }
             let mut req = json!({"cmd": "set", "monitor": pos[1], "path": abs(pos[2])});
             if let Some(f) = flag("--fit") {
@@ -120,8 +161,13 @@ fn run(args: &[String]) -> Result<i32, String> {
             }
             Ok(print_resp(&send(req, true)?))
         }
-        "clear" => Ok(print_resp(&send(json!({"cmd": "clear", "monitor": pos.get(1).map(|s| s.as_str()).unwrap_or("all")}), false)?)),
-        "pause" | "resume" | "toggle" | "reload" => Ok(print_resp(&send(json!({"cmd": cmd}), cmd == "resume")?)),
+        "clear" => Ok(print_resp(&send(
+            json!({"cmd": "clear", "monitor": pos.get(1).map(|s| s.as_str()).unwrap_or("all")}),
+            false,
+        )?)),
+        "pause" | "resume" | "toggle" | "reload" => {
+            Ok(print_resp(&send(json!({"cmd": cmd}), cmd == "resume")?))
+        }
         "stop" | "quit" => match litewall::ipc::request(&json!({"cmd": "quit"})) {
             Ok(v) => Ok(print_resp(&v)),
             Err(_) => {
@@ -147,7 +193,10 @@ fn run(args: &[String]) -> Result<i32, String> {
             if pos.len() < 3 {
                 return Err("usage: litewall snapshot <monitor> <out.png>".into());
             }
-            Ok(print_resp(&send(json!({"cmd": "snapshot", "monitor": pos[1], "out": abs(pos[2])}), false)?))
+            Ok(print_resp(&send(
+                json!({"cmd": "snapshot", "monitor": pos[1], "out": abs(pos[2])}),
+                false,
+            )?))
         }
         "occlusion" => {
             let v = send(json!({"cmd": "occlusion"}), false)?;
@@ -164,20 +213,41 @@ fn run(args: &[String]) -> Result<i32, String> {
             let opts = litewall::smoke::SmokeOpts {
                 count: flag("--count").and_then(|c| c.parse().ok()).unwrap_or(10),
                 settle: flag("--settle").and_then(|c| c.parse().ok()).unwrap_or(0.5),
-                ids: flag("--ids").map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default(),
+                ids: flag("--ids")
+                    .map(|s| {
+                        s.split(',')
+                            .map(|x| x.trim().to_string())
+                            .filter(|x| !x.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 all: has("--all"),
-                out: flag("--out").map(Into::into).unwrap_or_else(litewall::smoke::out_dir_default),
+                out: flag("--out")
+                    .map(Into::into)
+                    .unwrap_or_else(litewall::smoke::out_dir_default),
                 types,
             };
             unsafe {
-                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+                let _ = windows::Win32::System::Com::CoInitializeEx(
+                    None,
+                    windows::Win32::System::Com::COINIT_MULTITHREADED,
+                );
             }
             let r = litewall::smoke::run(&opts)?;
             println!(
                 "smoke: tested {} of {} indexed presets: ok={} errors={} panics={}  report: {}",
-                r["tested"], r["presets_indexed"], r["ok"], r["errors"], r["panics"], opts.out.join("report.json").display()
+                r["tested"],
+                r["presets_indexed"],
+                r["ok"],
+                r["errors"],
+                r["panics"],
+                opts.out.join("report.json").display()
             );
-            Ok(if r["panics"].as_u64() == Some(0) { 0 } else { 1 })
+            Ok(if r["panics"].as_u64() == Some(0) {
+                0
+            } else {
+                1
+            })
         }
         "shaders" => {
             let cfg = litewall::config::Config::load();

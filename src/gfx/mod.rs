@@ -51,6 +51,7 @@ impl QuadCB {
 pub enum Pixel {
     Rgba,
     Yuv,
+    YuvArray,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +69,7 @@ pub struct Gfx {
     vs: ID3D11VertexShader,
     ps_rgba: ID3D11PixelShader,
     ps_yuv: ID3D11PixelShader,
+    ps_array: ID3D11PixelShader,
     ps_blend: ID3D11PixelShader,
     cb: ID3D11Buffer,
     pub sampler_linear: ID3D11SamplerState,
@@ -101,31 +103,62 @@ pub fn compile(src: &str, name: &str, entry: &str, target: &str) -> Result<Vec<u
     let blob_bytes = |b: &ID3DBlob| unsafe {
         std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()).to_vec()
     };
+    let msg = errs
+        .map(|b| String::from_utf8_lossy(&blob_bytes(&b)).into_owned())
+        .unwrap_or_default();
+    let msg = msg.trim_end_matches(['\0', '\r', '\n']);
     match r {
-        Ok(()) => Ok(blob_bytes(code.as_ref().unwrap())),
-        Err(e) => {
-            let msg = errs.map(|b| String::from_utf8_lossy(&blob_bytes(&b)).into_owned()).unwrap_or_default();
-            Err(format!("compile {name}:{entry} failed: {e} {msg}"))
+        Ok(()) => {
+            if !msg.is_empty() {
+                crate::warn!("compile {name}:{entry}: {msg}");
+            }
+            Ok(blob_bytes(code.as_ref().unwrap()))
         }
+        Err(e) => Err(format!("compile {name}:{entry} failed: {e} {msg}")),
     }
 }
 
 impl Gfx {
+    /// Release context-held references before asking the driver to trim caches.
+    pub fn trim(&self) {
+        unsafe {
+            self.ctx.ClearState();
+            self.ctx.Flush();
+            match self.device.cast::<IDXGIDevice3>() {
+                Ok(dxgi) => dxgi.Trim(),
+                Err(e) => crate::warn!("IDXGIDevice3 unavailable: {e}"),
+            }
+        }
+    }
+
     pub fn new() -> Result<Gfx> {
         unsafe {
-            let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).map_err(werr("CreateDXGIFactory2"))?;
+            let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))
+                .map_err(werr("CreateDXGIFactory2"))?;
             // Prefer the high-performance GPU (the one driving the displays on desktops).
             let adapter: Option<IDXGIAdapter1> = factory
                 .cast::<IDXGIFactory6>()
                 .ok()
-                .and_then(|f6| f6.EnumAdapterByGpuPreference::<IDXGIAdapter1>(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE).ok())
+                .and_then(|f6| {
+                    f6.EnumAdapterByGpuPreference::<IDXGIAdapter1>(
+                        0,
+                        DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                    )
+                    .ok()
+                })
                 .or_else(|| factory.EnumAdapters1(0).ok());
             let adapter = adapter.ok_or("no DXGI adapter")?;
             let desc = adapter.GetDesc1().map_err(werr("GetDesc1"))?;
-            let n = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+            let n = desc
+                .Description
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(desc.Description.len());
             let adapter_name = String::from_utf16_lossy(&desc.Description[..n]);
             if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
-                return Err(format!("adapter '{adapter_name}' is a software rasterizer; refusing"));
+                return Err(format!(
+                    "adapter '{adapter_name}' is a software rasterizer; refusing"
+                ));
             }
 
             let mut flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
@@ -159,14 +192,32 @@ impl Gfx {
             let psa = compile(src, "core.hlsl", "ps_rgba", "ps_4_0")?;
             let psy = compile(src, "core.hlsl", "ps_yuv", "ps_4_0")?;
             let mut vs = None;
-            device.CreateVertexShader(&vsb, None, Some(&mut vs)).map_err(werr("CreateVertexShader"))?;
+            device
+                .CreateVertexShader(&vsb, None, Some(&mut vs))
+                .map_err(werr("CreateVertexShader"))?;
             let mut ps_rgba = None;
-            device.CreatePixelShader(&psa, None, Some(&mut ps_rgba)).map_err(werr("CreatePixelShader"))?;
+            device
+                .CreatePixelShader(&psa, None, Some(&mut ps_rgba))
+                .map_err(werr("CreatePixelShader"))?;
             let mut ps_yuv = None;
-            device.CreatePixelShader(&psy, None, Some(&mut ps_yuv)).map_err(werr("CreatePixelShader"))?;
-            let psb = compile(include_str!("blend.hlsl"), "blend.hlsl", "ps_blend", "ps_4_0")?;
+            device
+                .CreatePixelShader(&psy, None, Some(&mut ps_yuv))
+                .map_err(werr("CreatePixelShader"))?;
+            let code = compile(src, "core.hlsl", "ps_yuv_array", "ps_4_0")?;
+            let mut ps_array = None;
+            device
+                .CreatePixelShader(&code, None, Some(&mut ps_array))
+                .map_err(werr("array shader"))?;
+            let psb = compile(
+                include_str!("blend.hlsl"),
+                "blend.hlsl",
+                "ps_blend",
+                "ps_4_0",
+            )?;
             let mut ps_blend = None;
-            device.CreatePixelShader(&psb, None, Some(&mut ps_blend)).map_err(werr("CreatePixelShader(blend)"))?;
+            device
+                .CreatePixelShader(&psb, None, Some(&mut ps_blend))
+                .map_err(werr("CreatePixelShader(blend)"))?;
 
             let cbd = D3D11_BUFFER_DESC {
                 ByteWidth: std::mem::size_of::<QuadCB>().next_multiple_of(16) as u32,
@@ -176,7 +227,9 @@ impl Gfx {
                 ..Default::default()
             };
             let mut cb = None;
-            device.CreateBuffer(&cbd, None, Some(&mut cb)).map_err(werr("CreateBuffer"))?;
+            device
+                .CreateBuffer(&cbd, None, Some(&mut cb))
+                .map_err(werr("CreateBuffer"))?;
 
             let mk_sampler = |addr: D3D11_TEXTURE_ADDRESS_MODE| -> Result<ID3D11SamplerState> {
                 let sd = D3D11_SAMPLER_DESC {
@@ -190,7 +243,9 @@ impl Gfx {
                     ..Default::default()
                 };
                 let mut s = None;
-                device.CreateSamplerState(&sd, Some(&mut s)).map_err(werr("CreateSamplerState"))?;
+                device
+                    .CreateSamplerState(&sd, Some(&mut s))
+                    .map_err(werr("CreateSamplerState"))?;
                 Ok(s.unwrap())
             };
             let sampler_linear = mk_sampler(D3D11_TEXTURE_ADDRESS_CLAMP)?;
@@ -209,7 +264,9 @@ impl Gfx {
                     RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
                 };
                 let mut b = None;
-                device.CreateBlendState(&bd, Some(&mut b)).map_err(werr("CreateBlendState"))?;
+                device
+                    .CreateBlendState(&bd, Some(&mut b))
+                    .map_err(werr("CreateBlendState"))?;
                 Ok(b.unwrap())
             };
             let blend_alpha = mk_blend(D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA)?;
@@ -221,7 +278,9 @@ impl Gfx {
                 ..Default::default()
             };
             let mut raster = None;
-            device.CreateRasterizerState(&rd, Some(&mut raster)).map_err(werr("CreateRasterizerState"))?;
+            device
+                .CreateRasterizerState(&rd, Some(&mut raster))
+                .map_err(werr("CreateRasterizerState"))?;
 
             Ok(Gfx {
                 device,
@@ -231,6 +290,7 @@ impl Gfx {
                 vs: vs.unwrap(),
                 ps_rgba: ps_rgba.unwrap(),
                 ps_yuv: ps_yuv.unwrap(),
+                ps_array: ps_array.unwrap(),
                 ps_blend: ps_blend.unwrap(),
                 cb: cb.unwrap(),
                 sampler_linear,
@@ -247,7 +307,10 @@ impl Gfx {
             Width: w,
             Height: h,
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
             BufferCount: 2,
             Scaling: DXGI_SCALING_NONE,
@@ -261,40 +324,74 @@ impl Gfx {
                 .factory
                 .CreateSwapChainForHwnd(&self.device, hwnd, &desc, None, None)
                 .map_err(werr("CreateSwapChainForHwnd"))?;
-            let _ = self.factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+            let actual = sc.GetDesc1().map_err(werr("GetDesc1"))?;
+            crate::info!(
+                "swapchain {}x{} buffers={} format={:?}",
+                actual.Width,
+                actual.Height,
+                actual.BufferCount,
+                actual.Format
+            );
+            let _ = self
+                .factory
+                .MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
             Ok(sc)
         }
     }
 
     pub fn rtv_for(&self, tex: &ID3D11Texture2D) -> Result<ID3D11RenderTargetView> {
         let mut rtv = None;
-        unsafe { self.device.CreateRenderTargetView(tex, None, Some(&mut rtv)) }.map_err(werr("CreateRenderTargetView"))?;
+        unsafe {
+            self.device
+                .CreateRenderTargetView(tex, None, Some(&mut rtv))
+        }
+        .map_err(werr("CreateRenderTargetView"))?;
         Ok(rtv.unwrap())
     }
 
     pub fn begin(&self, rtv: &ID3D11RenderTargetView, w: u32, h: u32, clear: [f32; 4]) {
         unsafe {
-            self.ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+            self.ctx
+                .OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
             self.ctx.ClearRenderTargetView(rtv, &clear);
-            let vp = D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: w as f32, Height: h as f32, MinDepth: 0.0, MaxDepth: 1.0 };
+            let vp = D3D11_VIEWPORT {
+                TopLeftX: 0.0,
+                TopLeftY: 0.0,
+                Width: w as f32,
+                Height: h as f32,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            };
             self.ctx.RSSetViewports(Some(&[vp]));
             self.ctx.RSSetState(&self.raster);
-            self.ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            self.ctx
+                .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             self.ctx.IASetInputLayout(None);
             self.ctx.VSSetShader(&self.vs, None);
-            self.ctx.VSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
-            self.ctx.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            self.ctx
+                .VSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            self.ctx
+                .PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
         }
     }
 
     /// Bind a render target + viewport without clearing (resume drawing after offscreen passes).
     pub fn bind_target(&self, rtv: &ID3D11RenderTargetView, w: u32, h: u32) {
         unsafe {
-            self.ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
-            let vp = D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: w as f32, Height: h as f32, MinDepth: 0.0, MaxDepth: 1.0 };
+            self.ctx
+                .OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+            let vp = D3D11_VIEWPORT {
+                TopLeftX: 0.0,
+                TopLeftY: 0.0,
+                Width: w as f32,
+                Height: h as f32,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            };
             self.ctx.RSSetViewports(Some(&[vp]));
             self.ctx.RSSetState(&self.raster);
-            self.ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            self.ctx
+                .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             self.ctx.IASetInputLayout(None);
         }
     }
@@ -303,7 +400,9 @@ impl Gfx {
         unsafe {
             match b {
                 Blend::Opaque => self.ctx.OMSetBlendState(None, None, 0xffff_ffff),
-                Blend::Alpha => self.ctx.OMSetBlendState(&self.blend_alpha, None, 0xffff_ffff),
+                Blend::Alpha => self
+                    .ctx
+                    .OMSetBlendState(&self.blend_alpha, None, 0xffff_ffff),
                 Blend::Additive => self.ctx.OMSetBlendState(&self.blend_add, None, 0xffff_ffff),
             }
         }
@@ -312,87 +411,194 @@ impl Gfx {
     pub fn upload_cb<T: Copy>(&self, buf: &ID3D11Buffer, data: &T) {
         unsafe {
             let mut m = D3D11_MAPPED_SUBRESOURCE::default();
-            if self.ctx.Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m)).is_ok() {
-                std::ptr::copy_nonoverlapping(data as *const T as *const u8, m.pData as *mut u8, std::mem::size_of::<T>());
+            if self
+                .ctx
+                .Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m))
+                .is_ok()
+            {
+                std::ptr::copy_nonoverlapping(
+                    data as *const T as *const u8,
+                    m.pData as *mut u8,
+                    std::mem::size_of::<T>(),
+                );
                 self.ctx.Unmap(buf, 0);
             }
         }
     }
 
     /// Draw a textured quad with the core pipeline.
-    pub fn draw_quad(&self, cb: &QuadCB, pixel: Pixel, srvs: &[Option<ID3D11ShaderResourceView>], sampler: &ID3D11SamplerState) {
+    pub fn draw_quad(
+        &self,
+        cb: &QuadCB,
+        pixel: Pixel,
+        srvs: &[Option<ID3D11ShaderResourceView>],
+        sampler: &ID3D11SamplerState,
+    ) {
         self.upload_cb(&self.cb, cb);
         unsafe {
             self.ctx.VSSetShader(&self.vs, None);
-            self.ctx.VSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
-            self.ctx.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            self.ctx
+                .VSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            self.ctx
+                .PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
             match pixel {
                 Pixel::Rgba => self.ctx.PSSetShader(&self.ps_rgba, None),
                 Pixel::Yuv => self.ctx.PSSetShader(&self.ps_yuv, None),
+                Pixel::YuvArray => self.ctx.PSSetShader(&self.ps_array, None),
             }
-            self.ctx.PSSetShaderResources(0, Some(srvs));
+            let first = if pixel == Pixel::YuvArray { 2 } else { 0 };
+            self.ctx.PSSetShaderResources(first, Some(srvs));
             self.ctx.PSSetSamplers(0, Some(&[Some(sampler.clone())]));
             self.ctx.Draw(4, 0);
+            if pixel != Pixel::Rgba {
+                self.ctx.PSSetShaderResources(first, Some(&[None, None]));
+            }
         }
     }
 
     /// Draw a layer quad with a WE colour blend mode against `screen` (a copy of the target).
-    pub fn draw_blend_mode(&self, cb: &QuadCB, mode: i32, layer: &ID3D11ShaderResourceView, screen: &ID3D11ShaderResourceView, tw: u32, th: u32) {
+    pub fn draw_blend_mode(
+        &self,
+        cb: &QuadCB,
+        mode: i32,
+        layer: &ID3D11ShaderResourceView,
+        screen: &ID3D11ShaderResourceView,
+        tw: u32,
+        th: u32,
+    ) {
         let mut c = *cb;
-        c.yuv[0] = [mode as f32, 1.0 / tw.max(1) as f32, 1.0 / th.max(1) as f32, 0.0];
+        c.yuv[0] = [
+            mode as f32,
+            1.0 / tw.max(1) as f32,
+            1.0 / th.max(1) as f32,
+            0.0,
+        ];
         self.upload_cb(&self.cb, &c);
         unsafe {
             self.ctx.OMSetBlendState(None, None, 0xffff_ffff);
             self.ctx.VSSetShader(&self.vs, None);
-            self.ctx.VSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
-            self.ctx.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            self.ctx
+                .VSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            self.ctx
+                .PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
             self.ctx.PSSetShader(&self.ps_blend, None);
-            self.ctx.PSSetShaderResources(0, Some(&[Some(layer.clone()), Some(screen.clone())]));
-            self.ctx.PSSetSamplers(0, Some(&[Some(self.sampler_linear.clone())]));
+            self.ctx
+                .PSSetShaderResources(0, Some(&[Some(layer.clone()), Some(screen.clone())]));
+            self.ctx
+                .PSSetSamplers(0, Some(&[Some(self.sampler_linear.clone())]));
             self.ctx.Draw(4, 0);
             self.ctx.PSSetShaderResources(0, Some(&[None, None]));
         }
     }
 
-    pub fn srv(&self, tex: &ID3D11Texture2D, format: DXGI_FORMAT) -> Result<ID3D11ShaderResourceView> {
+    pub fn video_plane(
+        &self,
+        tex: &ID3D11Texture2D,
+        format: DXGI_FORMAT,
+        count: u32,
+        slice: u32,
+    ) -> Result<ID3D11ShaderResourceView> {
+        if count == 1 {
+            return self.srv(tex, format);
+        }
+        let desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
+            Format: format,
+            ViewDimension: D3D_SRV_DIMENSION_TEXTURE2DARRAY,
+            Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2DArray: D3D11_TEX2D_ARRAY_SRV {
+                    MostDetailedMip: 0,
+                    MipLevels: 1,
+                    FirstArraySlice: slice,
+                    ArraySize: 1,
+                },
+            },
+        };
+        let mut view = None;
+        unsafe {
+            self.device
+                .CreateShaderResourceView(tex, Some(&desc), Some(&mut view))
+        }
+        .map_err(werr("decoder plane"))?;
+        view.ok_or_else(|| "empty decoder view".into())
+    }
+
+    pub fn srv(
+        &self,
+        tex: &ID3D11Texture2D,
+        format: DXGI_FORMAT,
+    ) -> Result<ID3D11ShaderResourceView> {
         let mut d = D3D11_TEXTURE2D_DESC::default();
         unsafe { tex.GetDesc(&mut d) };
         let desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
             Format: format,
             ViewDimension: D3D_SRV_DIMENSION_TEXTURE2D,
             Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: d.MipLevels },
+                Texture2D: D3D11_TEX2D_SRV {
+                    MostDetailedMip: 0,
+                    MipLevels: d.MipLevels,
+                },
             },
         };
         let mut v = None;
-        unsafe { self.device.CreateShaderResourceView(tex, Some(&desc), Some(&mut v)) }.map_err(werr("CreateShaderResourceView"))?;
+        unsafe {
+            self.device
+                .CreateShaderResourceView(tex, Some(&desc), Some(&mut v))
+        }
+        .map_err(werr("CreateShaderResourceView"))?;
         Ok(v.unwrap())
     }
 
     /// Create an RGBA8 texture (with a full mip chain when `mips`) from tightly packed pixels.
-    pub fn texture_rgba(&self, w: u32, h: u32, rgba: &[u8], mips: bool) -> Result<(ID3D11Texture2D, ID3D11ShaderResourceView)> {
-        let levels = if mips { 32 - (w.max(h)).leading_zeros() } else { 1 };
+    pub fn texture_rgba(
+        &self,
+        w: u32,
+        h: u32,
+        rgba: &[u8],
+        mips: bool,
+    ) -> Result<(ID3D11Texture2D, ID3D11ShaderResourceView)> {
+        let levels = if mips {
+            32 - (w.max(h)).leading_zeros()
+        } else {
+            1
+        };
         let desc = D3D11_TEXTURE2D_DESC {
             Width: w,
             Height: h,
             MipLevels: levels,
             ArraySize: 1,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | if mips { D3D11_BIND_RENDER_TARGET.0 } else { 0 }) as u32,
+            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0
+                | if mips { D3D11_BIND_RENDER_TARGET.0 } else { 0 }) as u32,
             CPUAccessFlags: 0,
-            MiscFlags: if mips { D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32 } else { 0 },
+            MiscFlags: if mips {
+                D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32
+            } else {
+                0
+            },
         };
         let mut tex = None;
         unsafe {
             if mips {
-                self.device.CreateTexture2D(&desc, None, Some(&mut tex)).map_err(werr("CreateTexture2D"))?;
+                self.device
+                    .CreateTexture2D(&desc, None, Some(&mut tex))
+                    .map_err(werr("CreateTexture2D"))?;
                 let t = tex.as_ref().unwrap();
-                self.ctx.UpdateSubresource(t, 0, None, rgba.as_ptr() as *const _, w * 4, 0);
+                self.ctx
+                    .UpdateSubresource(t, 0, None, rgba.as_ptr() as *const _, w * 4, 0);
             } else {
-                let init = D3D11_SUBRESOURCE_DATA { pSysMem: rgba.as_ptr() as *const _, SysMemPitch: w * 4, SysMemSlicePitch: 0 };
-                self.device.CreateTexture2D(&desc, Some(&init), Some(&mut tex)).map_err(werr("CreateTexture2D"))?;
+                let init = D3D11_SUBRESOURCE_DATA {
+                    pSysMem: rgba.as_ptr() as *const _,
+                    SysMemPitch: w * 4,
+                    SysMemSlicePitch: 0,
+                };
+                self.device
+                    .CreateTexture2D(&desc, Some(&init), Some(&mut tex))
+                    .map_err(werr("CreateTexture2D"))?;
             }
         }
         let tex = tex.unwrap();
@@ -404,21 +610,34 @@ impl Gfx {
     }
 
     /// Render target texture usable both as RTV and SRV (offscreen passes, snapshots).
-    pub fn render_texture(&self, w: u32, h: u32, format: DXGI_FORMAT) -> Result<(ID3D11Texture2D, ID3D11RenderTargetView, ID3D11ShaderResourceView)> {
+    pub fn render_texture(
+        &self,
+        w: u32,
+        h: u32,
+        format: DXGI_FORMAT,
+    ) -> Result<(
+        ID3D11Texture2D,
+        ID3D11RenderTargetView,
+        ID3D11ShaderResourceView,
+    )> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: w.max(1),
             Height: h.max(1),
             MipLevels: 1,
             ArraySize: 1,
             Format: format,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
             CPUAccessFlags: 0,
             MiscFlags: 0,
         };
         let mut tex = None;
-        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut tex)) }.map_err(werr("CreateTexture2D(rt)"))?;
+        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut tex)) }
+            .map_err(werr("CreateTexture2D(rt)"))?;
         let tex = tex.unwrap();
         let rtv = self.rtv_for(&tex)?;
         let srv = self.srv(&tex, format)?;
@@ -440,14 +659,22 @@ impl Gfx {
                 ..d
             };
             let mut st = None;
-            self.device.CreateTexture2D(&sd, None, Some(&mut st)).map_err(werr("CreateTexture2D(staging)"))?;
+            self.device
+                .CreateTexture2D(&sd, None, Some(&mut st))
+                .map_err(werr("CreateTexture2D(staging)"))?;
             let st: ID3D11Texture2D = st.unwrap();
-            self.ctx.CopySubresourceRegion(&st, 0, 0, 0, 0, tex, 0, None);
+            self.ctx
+                .CopySubresourceRegion(&st, 0, 0, 0, 0, tex, 0, None);
             let mut m = D3D11_MAPPED_SUBRESOURCE::default();
-            self.ctx.Map(&st, 0, D3D11_MAP_READ, 0, Some(&mut m)).map_err(werr("Map(staging)"))?;
+            self.ctx
+                .Map(&st, 0, D3D11_MAP_READ, 0, Some(&mut m))
+                .map_err(werr("Map(staging)"))?;
             let mut out = Vec::with_capacity((d.Width * d.Height * 4) as usize);
             for y in 0..d.Height {
-                let row = std::slice::from_raw_parts((m.pData as *const u8).add((y * m.RowPitch) as usize), (d.Width * 4) as usize);
+                let row = std::slice::from_raw_parts(
+                    (m.pData as *const u8).add((y * m.RowPitch) as usize),
+                    (d.Width * 4) as usize,
+                );
                 out.extend_from_slice(row);
             }
             self.ctx.Unmap(&st, 0);
@@ -470,7 +697,11 @@ pub fn yuv_matrix(matrix: u32, full_range: bool) -> [[f32; 4]; 3] {
         _ => (0.2126, 0.0722),
     };
     let kg = 1.0 - kr - kb;
-    let (ys, yo, cs) = if full_range { (1.0, 0.0, 1.0) } else { (255.0 / 219.0, 16.0 / 255.0, 255.0 / 224.0) };
+    let (ys, yo, cs) = if full_range {
+        (1.0, 0.0, 1.0)
+    } else {
+        (255.0 / 219.0, 16.0 / 255.0, 255.0 / 224.0)
+    };
     let r_cr = cs * 2.0 * (1.0 - kr);
     let b_cb = cs * 2.0 * (1.0 - kb);
     let g_cb = -cs * 2.0 * (1.0 - kb) * kb / kg;
@@ -495,16 +726,27 @@ mod tests {
     #[test]
     fn blend_modes_on_gpu() {
         let Ok(gfx) = Gfx::new() else { return };
-        let (tex, rtv, _) = gfx.render_texture(4, 4, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap();
-        let (_, white) = gfx.texture_rgba(1, 1, &[255, 255, 255, 255], false).unwrap();
+        let (tex, rtv, _) = gfx
+            .render_texture(4, 4, DXGI_FORMAT_B8G8R8A8_UNORM)
+            .unwrap();
+        let (_, white) = gfx
+            .texture_rgba(1, 1, &[255, 255, 255, 255], false)
+            .unwrap();
         let (_, layer) = gfx.texture_rgba(1, 1, &[128, 255, 0, 255], false).unwrap();
         let (_, layer_half) = gfx.texture_rgba(1, 1, &[128, 255, 0, 128], false).unwrap();
-        let (bg_tex, bg_rtv, bg_srv) = gfx.render_texture(4, 4, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap();
+        let (bg_tex, bg_rtv, bg_srv) = gfx
+            .render_texture(4, 4, DXGI_FORMAT_B8G8R8A8_UNORM)
+            .unwrap();
         // background colour (0.5, 0.5, 1.0)
         gfx.begin(&bg_rtv, 4, 4, [0.0; 4]);
         let mut cb = QuadCB::default();
         cb.tint = [0.5, 0.5, 1.0, 1.0];
-        gfx.draw_quad(&cb, Pixel::Rgba, &[Some(white.clone())], &gfx.sampler_linear);
+        gfx.draw_quad(
+            &cb,
+            Pixel::Rgba,
+            &[Some(white.clone())],
+            &gfx.sampler_linear,
+        );
         let _ = bg_tex;
         let run = |mode: i32, l: &ID3D11ShaderResourceView| -> [u8; 4] {
             gfx.begin(&rtv, 4, 4, [0.0; 4]);
@@ -512,16 +754,44 @@ mod tests {
             let (_, _, px) = gfx.readback_rgba(&tex).unwrap();
             [px[0], px[1], px[2], px[3]]
         };
-        let near = |a: [u8; 4], b: [u8; 3]| a.iter().zip(b.iter()).all(|(x, y)| (*x as i32 - *y as i32).abs() <= 3);
+        let near = |a: [u8; 4], b: [u8; 3]| {
+            a.iter()
+                .zip(b.iter())
+                .all(|(x, y)| (*x as i32 - *y as i32).abs() <= 3)
+        };
         // layer = (0.502, 1, 0)
-        assert!(near(run(0, &layer), [128, 255, 0]), "normal {:?}", run(0, &layer));
-        assert!(near(run(2, &layer), [64, 128, 0]), "multiply {:?}", run(2, &layer));
-        assert!(near(run(7, &layer), [191, 255, 255]), "screen {:?}", run(7, &layer));
-        assert!(near(run(9, &layer), [255, 255, 255]), "add {:?}", run(9, &layer));
-        assert!(near(run(18, &layer), [0, 128, 255]), "difference {:?}", run(18, &layer));
+        assert!(
+            near(run(0, &layer), [128, 255, 0]),
+            "normal {:?}",
+            run(0, &layer)
+        );
+        assert!(
+            near(run(2, &layer), [64, 128, 0]),
+            "multiply {:?}",
+            run(2, &layer)
+        );
+        assert!(
+            near(run(7, &layer), [191, 255, 255]),
+            "screen {:?}",
+            run(7, &layer)
+        );
+        assert!(
+            near(run(9, &layer), [255, 255, 255]),
+            "add {:?}",
+            run(9, &layer)
+        );
+        assert!(
+            near(run(18, &layer), [0, 128, 255]),
+            "difference {:?}",
+            run(18, &layer)
+        );
         // 50% alpha multiply = lerp(bg, multiply, 0.5)
         // bg (0.5,0.5,1), multiply (0.25,0.5,0) → lerp 0.5 = (0.375,0.5,0.5)
-        assert!(near(run(2, &layer_half), [96, 128, 128]), "multiply 50% {:?}", run(2, &layer_half));
+        assert!(
+            near(run(2, &layer_half), [96, 128, 128]),
+            "multiply 50% {:?}",
+            run(2, &layer_half)
+        );
     }
 
     #[test]
@@ -542,6 +812,9 @@ mod tests {
         let cb = 0.5 + (0.0 - y) / (2.0 * (1.0 - 0.0722));
         let cr = 0.5 + (1.0 - y) / (2.0 * (1.0 - 0.2126));
         let rgb = apply(&m, y, cb, cr);
-        assert!((rgb[0] - 1.0).abs() < 1e-3 && rgb[1].abs() < 1e-3 && rgb[2].abs() < 1e-3, "{rgb:?}");
+        assert!(
+            (rgb[0] - 1.0).abs() < 1e-3 && rgb[1].abs() < 1e-3 && rgb[2].abs() < 1e-3,
+            "{rgb:?}"
+        );
     }
 }

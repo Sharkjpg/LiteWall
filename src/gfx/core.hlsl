@@ -35,6 +35,16 @@ float4 ps_rgba(VSO i) : SV_Target
     return t0.Sample(s0, i.uv) * tint;
 }
 
+// MF decoder pools expose Y and UV as two views of the same array.
+Texture2DArray poolY : register(t2);
+Texture2DArray poolUV : register(t3);
+float4 ps_yuv_array(VSO i) : SV_Target
+{
+    float3 coord = float3(i.uv, 0); // View targets exactly one decoded slice.
+    float4 v = float4(poolY.Sample(s0, coord).r, poolUV.Sample(s0, coord).rg, 1.0);
+    return float4(saturate(dot(yuv0, v)), saturate(dot(yuv1, v)), saturate(dot(yuv2, v)), 1.0) * tint;
+}
+
 float4 ps_yuv(VSO i) : SV_Target
 {
     float y = t0.Sample(s0, i.uv).r;

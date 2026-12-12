@@ -61,6 +61,9 @@ pub struct Config {
     /// Optional global FPS cap for animated content (0 = native content rate).
     #[serde(default)]
     pub fps_cap: u32,
+    /// Per-output presentation caps by device name; absent or zero means native.
+    #[serde(default)]
+    pub monitor_fps: BTreeMap<String, u32>,
 }
 
 impl Default for Config {
@@ -73,6 +76,7 @@ impl Default for Config {
             we_install: None,
             occlusion_threshold: default_threshold(),
             fps_cap: 0,
+            monitor_fps: BTreeMap::new(),
         }
     }
 }
@@ -81,7 +85,9 @@ pub fn config_path() -> PathBuf {
     if let Ok(p) = std::env::var("LITEWALL_CONFIG") {
         return PathBuf::from(p);
     }
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     base.join("LiteWall").join("config.json")
 }
 
@@ -89,7 +95,9 @@ pub fn log_path() -> PathBuf {
     if let Ok(p) = std::env::var("LITEWALL_LOG") {
         return PathBuf::from(p);
     }
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     base.join("LiteWall").join("litewall.log")
 }
 
@@ -98,7 +106,10 @@ impl Config {
         let p = config_path();
         match std::fs::read_to_string(&p) {
             Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-                crate::log::warn(&format!("config {} unreadable ({e}); using defaults", p.display()));
+                crate::log::warn(&format!(
+                    "config {} unreadable ({e}); using defaults",
+                    p.display()
+                ));
                 Config::default()
             }),
             Err(_) => Config::default(),
@@ -124,7 +135,13 @@ mod tests {
         let c: Config = serde_json::from_str("{}").unwrap();
         assert_eq!(c, Config::default());
         let mut c = Config::default();
-        c.monitors.insert("DISPLAY1".into(), Assignment { path: "a.mp4".into(), fit: Fit::Contain });
+        c.monitors.insert(
+            "DISPLAY1".into(),
+            Assignment {
+                path: "a.mp4".into(),
+                fit: Fit::Contain,
+            },
+        );
         let s = serde_json::to_string(&c).unwrap();
         assert_eq!(serde_json::from_str::<Config>(&s).unwrap(), c);
         assert_eq!("fill".parse::<Fit>().unwrap(), Fit::Cover);

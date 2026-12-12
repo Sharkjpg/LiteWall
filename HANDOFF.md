@@ -1,8 +1,125 @@
 # LiteWall — HANDOFF
 
-_Last updated: fidelity pass + v0.2.0 release._
+## Review fixes — staggered pause and slow tick (2026-12-12)
+**Staggered pauses across displays:** `video_trim_plan` parks each video slot once it is trim-due, giving it a resume buffer from a shared 96 MiB budget that already accounts for frames held by other slots. It retires the D3D device only when every slot is due. Slots that are still playing keep the device. `park_video` freezes only due outputs, so a display that pauses early no longer blocks or gets torn down by one that pauses later. Hardware test `staggered_video_trim_reserves_existing_buffers`. Live `tests/stagger_live.ps1`: this desk had user windows covering DISPLAY1/3, so the test used the covered-secondary variant (parked from the start, never decoded a frame). Primary played at 61/s, device retained (1 decoder). Global pause: 0 decoders, 172.39 → 15.39 MiB, device retired, no retain warning. Primary resumed at 61/s; covered secondary stayed parked. The window-driven variant (secondary decoded, then paused) needs an uncovered secondary and was not run live. It is covered only by the hardware test.
+**Slow ticks:** only the first buffered Present skips decoder work. Later ticks show the newest due bridge frame and keep advancing preroll, so overdue bridge frames can't starve the decoder reopen. The handoff to direct NV12 resyncs only if the clock is more than a frame ahead. `nv12_direct_matches_copy_and_trims` now checks a 100 ms late second tick and a monotonic handoff.
+**Verification (release):** fmt check, `git diff --check`, build; `cargo test --release -- --include-ignored` 80 passed. Clippy: warnings only. `video_live.py`: bridge 14.87 ms resume, 58 first-second presents, max gap 47.21 ms, back to direct NV12. still: identical paused pixels, 15.39 MiB. caps 20.00/59.99/29.99. final: 14.48/17.98/12.98 ms (mean 15.15 vs 60.21 original, 177.19 pre-buffer), paused 15.39/15.89/15.89 MiB. `occlusion_live.ps1` PASS (171.64 → 15.39, 199.89 → 15.89 MiB, 0.00% GPU, timestamps kept, 62/s on resume). `smoke --all --settle 2 --out target/check/review-fixes`: 192/192 statuses match `verified` (180 ok, 12 prior refusals, 0 panics). Shaders 48/48.
+Still open (not blockers): private memory while paused rises by up to 96 MiB of CPU NV12 frames plus one still per parked output. P010, very long GOPs and mixed scene+video still use the slower resume path.
 
-## Current stage
+## Buffered resume — initial release checks (before review fixes)
+`python tests/video_live.py final control` (saved af63cba executables, target/check/final-28d4702917) vs `final release` (final-c6a4c8633f): H.264 1440p60, three 5.5s pauses, request to first observed Present mean 177.19 → 14.85 ms. Paused dedicated 114.89/143.64/143.64 → 15.39/15.89/15.89 MiB. **Cost:** process private at idle trim 171.4/157.1/156.8 → 329.0/308.5/302.2 MB from logs; neither private commit nor trimmed working set equals physical RAM in use. Buffer up to 96 MiB of future NV12 frames plus one 32-bit CPU still per parked output. No ongoing CPU decoding. One-off device creation, readback and synchronous MF calls can delay IPC. No accelerated resume claim for P010, mixed scene/video, very long GOP or arbitrary resolution.
+
+An early IMF2DBuffer prototype resumed quickly but hit a 142 ms gap. Reusable staging texture instead: `bridge release` bridge-72a089b8ad observed 60 samples in first second, max gap 37.16 ms, returned to direct NV12. `still release` still-1896600bfa equal before/after snapshot pixels. Hardware oracle compares buffered and direct draws of the same sample. These checks do not establish scanout or rule out flicker. `tests/occlusion_live.ps1` maximized/fullscreen 15.39/15.89 MiB, zero presents and 0.00% GPU while covered. Review flagged staggered pause and slow tick cases for further work. Main worktree has unrelated uncommitted native UI changes; do not overwrite.
+
+## Parking prototype
+`python tests/video_live.py trim debug`: 15.39 MiB paused but 343 ms resume. `bridge debug` failed at 254 ms, 45 first-second presents. Next: bounded upcoming decoded samples for accurate restart.
+
+## Device lifetime investigation (af63cba)
+Release video_live trim failed 114.89 MiB, resume 219–226 ms. `cargo run --offline --locked --example residency` without presentation: device 15.39, open 15.64, decoded 142.39, trimmed 84.89, manager gone 84.89, device gone 0 MiB. Device lifetime matters independently of the swapchain; this does not identify individual driver allocations.
+
+## VRAM branch — Phase 4: release verification and review corrections
+Base 238c385 vs reviewed build (6fa1d26 plus this commit). No merge or push. Unchanged `powershell.exe -NoProfile -File bench/audit.ps1 LABEL 12`, three independent runs each, averaged per run. Raw in target/audit/{base1-27344,base2-36884,base3-9760,final1-21340,final2-30016,final3-24628}. Primary frame interval is 1000/presents per second, not scanout percentiles. Multi: side panels covered Maximized/Union, only primary presenting. Not a three-active-output load. CPU noisy; no significance claims.
+
+| Case | CPU % | GPU 3D % | Codec 0 % | WS MiB | dedicated MiB | primary ms |
+|---|---:|---:|---:|---:|---:|---:|
+| video | 0.2054 → 0.1175 | 1.5071 → 0.9228 | 12.0213 → 12.2130 | 16.0700 → 16.3583 | 177.8906 → 172.3906 | 16.6606 → 16.6694 |
+| paused | 0.0160 → 0.0054 | 0.0000 → 0.0000 | 0.0333 → 0.0000 | 3.4149 → 4.2075 | 120.6406 → 114.8906 | — |
+| scene | 0.1641 → 0.1144 | 8.5698 → 7.9814 | 0.0000 → 0.0000 | 8.6148 → 8.4541 | 193.8945 → 193.3867 | 33.3500 → 33.3597 |
+| multi | 0.2199 → 0.2111 | 1.4114 → 0.8743 | 12.0516 → 12.2380 | 16.8915 → 16.6615 | 252.4817 → 249.3984 | 16.6694 → 16.6645 |
+| Resume to first observed present (ms) | — | — | — | — | — | 60.2097 → 172.1081 |
+
+**Failed acceptance:** `python tests/video_live.py trim release` exits 1, 114.89 MiB vs <50. Repeated manual pauses (baseline/final modes, 5.5 s): 120.64/190.15/213.15 → 114.89/143.64/143.64. Retained output explains only part; investigate driver allocation lifetimes with ETW before dropping visible frames. Resume samples 67.160/56.320/57.149 → 220.623/100.892/194.809 ms: slower despite correct position (-20 to +150 ms probe tolerance). No claim of seamless scanout/audio. WS increased video and paused, codec increased video/multi, intervals slightly longer video/scene. No overall win claimed.
+
+Review supersedes Phase 3's fail-on-non-SRV behavior: transactional view changes, logged GPU-only copy fallback when MF returns inaccessible planes; hardware regression forces fallback and compares with oracle. Seek preroll yields after ~3 ms batches while retaining previous display; errors reset reader. MF open/individual synchronous reads can still block. Long GOP, loop boundaries, device changes, P010 and unsupported bind negotiation need more testing.
+
+`cargo build --release --offline --locked`, `cargo fmt --all --check`, audit guards and diff check pass. Debug test 73 pass/6 ignored; `cargo test --release --offline --locked -- --include-ignored` 79 pass, none ignored. Release Clippy all targets succeeds with 27 lib-test warnings (20 duplicates). `python tests/shaders_check.py target/release/litewall.exe`: 48/48 stock clean, both target scenes pass. `target/release/litewall smoke --all --settle 2 --out target/check/verified`: 192 tested of 234 indexed; 180 OK, 12 prior refusals, zero new failures or panics; 35 direct NV12. Workshop diagnostics X3571 ×16, X3206 ×16, X3570 ×5, X3078 ×1, X4008 ×1 (2440553694 constellation division by zero); no error X in stderr. No visual certification from compilation. Keep official side-by-side checks for pow domains, depth loop, spectrum, caustics, conditioned groups and missing assets.
+
+`tests/occlusion_live.ps1`: maximized 172.39 → 114.89 MiB, fullscreen 217.14 → 143.64, both zero presents/0.00% GPU covered, resumed 62/63 presents per sample second. Parallax live passed (7.83 mean delta). `python tests/video_live.py caps release`: 19.997/59.992/29.996 FPS all visible; direct probe passed. See target/check/{measurements.json,verified.stderr,review-clippy.log,trim.log,occlusion.log}.
+
+## VRAM branch — Phase 3
+`MF_SOURCE_READER_D3D11_BIND_FLAGS` requests shader access; H264 here returns flags 0x208, NV12 array size 12. Full-array views rejected (E_INVALIDARG). Single-slice plane views cached per pool, sample retained through all clone draws. No GPU copy in video playback; test-only copy oracle compares 16 decoded frames after identical 256×144 presentation (failed with slice zero, passed with actual indexed views). Non-SRV decoders now fail explicitly; P010 unverified. Debug 35/35 video smoke. `python tests/video_live.py caps debug`: one MF pool, 19.997/59.992/29.996 presents/s. Use config `"monitor_fps":{"DISPLAY1":20,"DISPLAY2":60,"DISPLAY3":30}` then reload. These cap draws/presents, not the shared content clock. GetDesc1 returned two buffers in DXGI_FORMAT_B8G8R8A8_UNORM (87) for all three. Mixed audit layout loads a second 4K scene, not three independent video decoders. No sharing of a final scene render across different viewport/parallax transforms.
+
+## VRAM branch — Phase 2
+Delay swapchain creation until first use. Preserve presented frame on pause. After 250 ms release pending sample, video texture, flush/deselect reader and remove transforms, clear scene scratch RTs and context bindings, flush and call IDXGIDevice3::Trim. Seek through preroll to avoid replaying the previous keyframe; time logged to first Present, not scanout. `python tests/video_live.py resume debug` failed before seek fix; afterward 223.74ms at ~3.6s. No audio path. `tests/occlusion_live.ps1 -Profile debug` passed twice (maximized 178.89→120.64 MiB, fullscreen 217.14→143.64 MiB, zero presents and 0% GPU covered). **Target missed**: `python tests/video_live.py trim debug` still fails <50. Isolated probe: empty 15.39, paused 120.64, cleared 90.64 MiB. 30 MiB attributable to retained presented surface; driver/MF residual not resolved. Repeated pause growth already present at base. No guarantee against visible stutter.
+
+## VRAM branch (238c385) — Phase 1
+Formatting only e2f8874. `python tests/shaders_check.py target/debug/litewall.exe`: originally six stock compiler warnings, now 48/48 with no compiler warnings. Preserve unrelated asset diagnostics (refractnormal, waterflowphase, waterripplenormal absent). Normalize matched HLSL signatures only: fixed-count depth unroll, explicit vector projections and nonnegative pow domains. Water caustics uses the supplied vec4 mask UV; 32 scalar audio varyings now occupy eight float4 registers. 2559267316 and 2956847316 smoke passed with no diagnostics on the targeted passes (hue_shift and gradient_color still warn). No audio runtime implied.
+
+_Audit worktree: audit/parity-efficiency, base f2c6a8d. See Phase 4 results for the latest measured state. Historical release notes follow the audit._
+
+## Audit branch — Phase 1, baseline f2c6a8d (historical entries below are not acceptance tests)
+
+Windows 11 / RX 9070 XT: DISPLAY1 1920×1080@144, primary 2560×1440@210, DISPLAY3 1080×1920@144. `desktop.rs` asks Progman for WorkerW (observed ProgmanChild; classic sibling and Progman fallback). `daemon.rs` owns a surface per monitor, shares path-keyed content slots, polls occlusion and responds to events, sleeps on messages/high-resolution timer, trims after 5s paused. `gfx/mod.rs` uses D3D11, flip-discard and Present(0); `media/video.rs` negotiates DXGI NV12/P010, copies one subresource into a sampleable texture, then shades YUV. Snapshot readback is separate. `loader` → project/pkg + layered VFS → property resolution → scene → render/effects (translated HLSL, reflected globals, ping-pong and named targets); CPU particle simulation → particle_gpu. No live puppet or script runtime.
+
+Ranked gaps from source inspection (not measured WE deltas):
+1. Blocking: 3D, web playback, SceneScript, text, sound/FFT and puppet deformation absent. Preset defaults are not live WE overrides. No synchronized official-build reference captures. Previews and compilation cannot prove parity.
+2. High: composition variants collapsed, full-screen copies not isolated child buffers; hidden ancestors lost, only Z rotation, center/anchor handling incomplete. Verify order, UV insets, DPI, blend/color controls, HDR/bloom and LUT. Effects iterate authored order but use identity transforms, same current/previous pointer, constant parallax, no true depth/simulation or verified frame delta. Compiler diagnostics dropped on success. Blob-only shaders and unsupported passes remain gaps.
+3. High: clamped cross-monitor mouse, unused influence, synthetic shake, paths unverified, particle approximations/caps (trail sprites, generic materials, turbulence, children and control points); clone-specific mouse simulation suspect. Nonfinite number strings can contaminate transforms.
+4. Efficiency: GPU video copy; per-pass uniform map clones, allocations for constants and bindings, drawable list and changed path clones per frame; linear parent/particle searches. Shared clock not independent display caps; periodic polling, shader reuse, long-run COM lifetime and resume jitter require instrumentation.
+
+`cargo build --release --locked`, `cargo test --release --locked`: 68 passed, 5 ignored then all 5 passed explicitly. Reader.format dead-field warning. `cargo fmt --check` fails at baseline; Clippy warnings in target/audit/clippy.before. `litewall shaders`: 48/48 stock. Live parallax passed (9.37 mean channel difference; animated snapshot not proof). PowerShell occlusion test first aborted on expected startup stderr; retry handling narrowed to readiness probe. Pilot discarded: AMD counter is Video Codec 0, not VideoDecode; existing windows already covered side monitors. No Steam writes or changes to original branch.
+
+**Phase 1 smoke record:** `litewall smoke --all --settle 2 --out target/audit/base` (original checkout) 180 OK / 192, zero panics; 9 unsupported .mdl + no drawable layers 3358966387, 3449595825, 764162681. Logs in `target/audit/base.stderr` show Workshop compile failures despite successful frames: CRT 2116673772 X3003 duplicate lw_mod; caustics 2545066564 X3018 .zw; oscilloscope 2799421411 X4571 34 VS outputs vs 32 (twice); frame builder 3676150801 X3000 unexpected dot. Live occlusion retry passed both modes: no presents and 0.00% GPU while covered, 62/61 presents on resume (approx. one-second windows).
+
+### Phase 1 preliminary measurements (supersede before comparison) —
+
+Independent review found a small upward FPS bias: status calls straddled a shorter CPU sample window. Coverage/paused-state and daemon ownership checks also need tightening. Do not use these FPS values as acceptance criteria.
+
+Command: `powershell -NoProfile -File bench/audit.ps1 before 12`
+
+Raw `target/audit/before-4024/`. Machine CPU and process GPU %, AMD Video Codec 0 (not decode-exclusive), working set and dedicated VRAM MiB. Primary interval = reciprocal present throughput, **not** jitter/scanout. 4s warmup, 12 counter samples. 1440p60 H264 and Workshop 2683675669 Hyper Beast (18 effects, 16 particle systems, camera parallax) ignore coverage; multi uses actual governor, scene on 1 maximized over, video cloned on 2/3. DISPLAY3 also union-covered by existing windows; not a controlled single-cover run. No windows moved. Repeat with `after 12`; compare coverage first.
+
+|Case|CPU|3D|Codec|WS|VRAM|presents/s 1,2,3|primary ms|
+|---|---:|---:|---:|---:|---:|---|---:|
+| video | 0.385 | 1.266 | 11.940 | 17.232 | 178.141 | [0, 60.141, 0] | 16.63 |
+| paused | 0.005 | 0.000 | 0.038 | 3.483 | 120.641 | [0, 0, 0] | — |
+| scene | 0.149 | 7.242 | 0.000 | 8.663 | 193.894 | [0, 30.068, 0] | 33.26 |
+| multi | 0.332 | 1.619 | 12.080 | 16.895 | 258.148 | [0, 60.064, 0] | 16.65 |
+
+### Phase 1 corrected baseline — target/audit/before-32220
+
+Same command and units as above. CLI midpoint timing, sample validity, endpoint coverage, pause state and daemon ownership checks now enforced. Both occlusion cases passed live again (0 presents, 0.00% GPU; resumed 62/63). The two-covered layout is repeatable but the one-covered-only scenario and frame jitter are still outstanding.
+
+|Case|CPU|3D|Codec|WS|VRAM|presents/s 1,2,3|primary ms|
+|---|---:|---:|---:|---:|---:|---|---:|
+| video | 0.435 | 1.529 | 12.145 | 16.156 | 177.391 | [0, 60.016, 0] | 16.66 |
+| paused | 0.005 | 0.000 | 0.035 | 3.277 | 120.641 | [0, 0, 0] | — |
+| scene | 0.219 | 8.431 | 0.000 | 8.706 | 193.894 | [0, 30.098, 0] | 33.22 |
+| multi | 0.155 | 1.373 | 11.816 | 17.081 | 258.148 | [0, 59.993, 0] | 16.67 |
+
+### Phase 2 scoped parity pass (not full WE equivalence)
+
+72 debug library tests passed, 5 opt-in. Each regression failed before its fix. Manual WE comparison protocol: same preset/defaults, monitor, DPI, time and cursor; compare full-resolution frames, not previews.
+- 4f0c7f6: sweep beyond both edges onto adjacent displays; camera motion no longer stops at the boundary. Smoothing scale and influence still require measurement.
+- 63a0268: hide a grandparent locator; child particles/images should disappear, visible sibling unchanged. Test forward references and cycles. Static visibility only.
+- 0b05c37: on a private scene copy compare invalid bool, NaN, overflow and bad vector components with omitted/default fields. Other parsers not exhaustively covered.
+- 8bbdb3a: full D3D compiler diagnostics now retained, including successful builds.
+- cda51a2: 2385178420 CRT scanline pass no longer collides with built-in mod. 20→21 active effects in smoke; compare scanline spacing, intensity and movement. Clock still unsupported; pulse/tint X3571 warnings. Remaining Phase 1 gaps are open, no official pixel-level sign-off.
+
+### Phase 3 scoped efficiency pass
+
+Per-pass uniforms persist instead of deep cloning. Refresh dynamic values, including dimensions per target, in place; keep authored defaults. Eight active SRV/sampler slots now use stack arrays. `cargo test --offline --lib globals_reuse_storage` failed on replaced storage before, passed after with changed time, width, texel size and unchanged authored alpha. 73 debug tests passed, 5 opt-in. No performance claim until measurement. MF decoder array (12 slices in video.log) still uses one GPU copy; no CPU readback in normal playback. No format/color conversion substitution. Other hot allocations, independent caps, strict zero-copy, long-run leaks and official parity remain open.
+
+### Phase 4 — release checks
+
+`cargo build --release --locked --offline` passed (unused Reader.format); `cargo test --release --locked --offline -- --include-ignored` 78 passed, zero ignored. `cargo clippy --offline --locked --release --all-targets --message-format=short` exited 0 (21 library, 27 test incl. duplicates; no new warning signatures); `cargo fmt --check` still fails as at baseline. `git diff --check f2c6a8d` clean. Logs under target/audit. `litewall shaders` 48/48, six previously silent warnings: depthparallax X3570, fluidsimulation_clear/lightshafts/pulse X3571, shimmer X3206 twice. Live parallax 9.38 mean difference. Occlusion refused twice (primary already maximized); after user uncovered it, both cases passed, 0 presents/0.00% GPU and 61/63 presents on resume. Full smoke then matched benchmark queued separately to avoid GPU contention.
+
+### Phase 4 results — scoped build, not a parity or speed certification
+
+`powershell -NoProfile -File bench/audit.ps1 before 12` and `after 12`, raw before-32220 → after-14456. Same inputs, sample counts, monitor coverage and midpoint timing. Harness subsequently rejects locked/inactive cases and uses direct isolated pipe assignment; verified original snapshots against conditions. Guard tests passed; live test repeated via pipe passed. Excluded partial after-5792: 3s pre-assignment status timeout during video startup (3523ms resync). Raised only the pre-assignment timeout to 10s and repeated **all** cases. Both multi logs show dropped frames at startup. Two covered monitors, not one. AMD codec counter is shared-purpose. Times below are throughput reciprocals, not frame latency/percentiles.
+
+| Workload | Machine CPU % | 3D % | Codec % | WS MiB | VRAM MiB | FPS 1/2/3 | Mean ms primary |
+|---|---:|---:|---:|---:|---:|---|---:|
+| video | 0.435 → 0.377 | 1.529 → 1.602 | 12.145 → 12.090 | 16.156 → 15.937 | 177.391 | [0, 60.016, 0] → [0, 59.978, 0] | 16.66 → 16.67 |
+| paused | 0.005 → 0.011 | 0.000 | 0.035 → 0.033 | 3.277 → 3.219 | 120.641 | [0, 0, 0] | — |
+| scene | 0.219 → 0.070 | 8.431 → 9.072 | 0.000 | 8.706 → 8.773 | 193.894 | [0, 30.098, 0] → [0, 29.998, 0] | 33.22 → 33.34 |
+| multi | 0.155 → 0.284 | 1.373 → 1.505 | 11.816 → 11.782 | 17.081 → 17.182 | 258.148 → 258.398 | [0, 59.993, 0] → [0, 60.026, 0] | 16.67 → 16.66 |
+
+Single short runs: less CPU on primary scene/video, higher 3D usage and multi CPU. No net efficiency claim. Check startup stalls and repeat controlled A/B with one side uncovered and an actual presentation trace before accepting.
+
+`litewall smoke --all --settle 2` matched all 192 IDs/statuses (180 OK, 12 errors, 0 panics). 52/180 RGB frames identical to **LiteWall baseline**, not official WE; animations and mouse were not synchronized. `target/audit/after.stderr`: X3571 ×56, X3206 ×16, X3570 ×5, X3078 and X4008 ×1 each (constellation variable shadow/divide by zero). Remaining errors X3018 water_caustics, X4571 oscilloscope twice. Frame builder no longer reported, not proven fixed. Inspect 3299228616 language/clock groups (79→10 layers, largest RGB change; author preview thumbnail MAE 46.5→29.9), 3122339805 Pixels (24.5→25.0), 3397664520, 3669800784, 3713073223, and 2385178420 CRT; previews are not acceptance tests. Also compare Hyper Beast lens flare, Shimmering Particles, Eagle Flag, Helldivers 2 and Oblivion. No live official WE frame captures; unresolved requirements remain as listed above. No integration into concurrently edited main or Steam installation.
+
+## Historical stage (v0.2.0)
 **Stages 1–3 + Stage 4 step 11 (particles) DONE, plus a full fidelity pass. Pushed; release
 v0.2.0 (`LiteWall-v0.2.0-win64.zip`) on GitHub.** Next: step 12 WASAPI loopback audio FFT,
 then SceneScript (QuickJS), then opt-in WebView2.

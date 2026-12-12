@@ -109,10 +109,23 @@ fn strip_trailing_commas(s: &str) -> String {
 }
 
 pub fn parse_project(dir: &Path, json: &[u8], source: Source) -> Result<Preset, String> {
-    let v = parse_json_lenient(json).map_err(|e| format!("{}: project.json: {e}", dir.display()))?;
-    let id = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let str_field = |k: &str| v.get(k).and_then(|x| x.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty());
-    let dependency = str_field("dependency").or_else(|| v.get("dependency").and_then(|x| x.as_u64()).map(|n| n.to_string()));
+    let v =
+        parse_json_lenient(json).map_err(|e| format!("{}: project.json: {e}", dir.display()))?;
+    let id = dir
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let str_field = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let dependency = str_field("dependency").or_else(|| {
+        v.get("dependency")
+            .and_then(|x| x.as_u64())
+            .map(|n| n.to_string())
+    });
     let kind = match str_field("type").map(|s| s.to_ascii_lowercase()) {
         Some(t) => match t.as_str() {
             "video" => PresetType::Video,
@@ -125,8 +138,15 @@ pub fn parse_project(dir: &Path, json: &[u8], source: Source) -> Result<Preset, 
         None if dependency.is_some() || v.get("preset").is_some() => PresetType::Preset,
         None => {
             // Infer from the entry file.
-            match str_field("file").as_deref().map(|f| f.rsplit('.').next().unwrap_or("").to_ascii_lowercase()) {
-                Some(e) if ["mp4", "webm", "mkv", "avi", "mov", "m4v", "wmv"].contains(&e.as_str()) => PresetType::Video,
+            match str_field("file")
+                .as_deref()
+                .map(|f| f.rsplit('.').next().unwrap_or("").to_ascii_lowercase())
+            {
+                Some(e)
+                    if ["mp4", "webm", "mkv", "avi", "mov", "m4v", "wmv"].contains(&e.as_str()) =>
+                {
+                    PresetType::Video
+                }
                 Some(e) if e == "json" => PresetType::Scene,
                 Some(e) if e == "html" || e == "htm" => PresetType::Web,
                 Some(e) if e == "exe" => PresetType::Application,
@@ -135,25 +155,53 @@ pub fn parse_project(dir: &Path, json: &[u8], source: Source) -> Result<Preset, 
         }
     };
     let title = str_field("title").unwrap_or_else(|| id.clone());
-    let preview = str_field("preview").map(|p| dir.join(p)).filter(|p| p.is_file());
+    let preview = str_field("preview")
+        .map(|p| dir.join(p))
+        .filter(|p| p.is_file());
     let tags = v
         .get("tags")
         .and_then(|t| t.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
-    let props = v.get("general").and_then(|g| g.get("supportsaudioprocessing"));
+    let props = v
+        .get("general")
+        .and_then(|g| g.get("supportsaudioprocessing"));
     let audio_reactive = props.and_then(|p| p.as_bool()).unwrap_or(false);
-    Ok(Preset { id, dir: dir.to_path_buf(), title, kind, file: str_field("file"), preview, dependency, tags, source, audio_reactive })
+    Ok(Preset {
+        id,
+        dir: dir.to_path_buf(),
+        title,
+        kind,
+        file: str_field("file"),
+        preview,
+        dependency,
+        tags,
+        source,
+        audio_reactive,
+    })
 }
 
 impl Preset {
     pub fn support(&self) -> Support {
         match &self.kind {
             PresetType::Video => Support::Yes,
-            PresetType::Scene => Support::Partial("2D scene: images + supported effects; particles/text/3D models skipped".into()),
-            PresetType::Preset => Support::Partial(format!("uses workshop item {}", self.dependency.as_deref().unwrap_or("?"))),
-            PresetType::Web => Support::No("web wallpapers need a browser engine (opt-in WebView2 not implemented)".into()),
-            PresetType::Application => Support::No("application wallpapers are never launched (security)".into()),
+            PresetType::Scene => Support::Partial(
+                "2D scene: images + supported effects; particles/text/3D models skipped".into(),
+            ),
+            PresetType::Preset => Support::Partial(format!(
+                "uses workshop item {}",
+                self.dependency.as_deref().unwrap_or("?")
+            )),
+            PresetType::Web => Support::No(
+                "web wallpapers need a browser engine (opt-in WebView2 not implemented)".into(),
+            ),
+            PresetType::Application => {
+                Support::No("application wallpapers are never launched (security)".into())
+            }
             PresetType::Unknown(t) => Support::No(format!("unknown type '{t}'")),
         }
     }
@@ -165,7 +213,9 @@ impl Preset {
 
 /// Scan one root folder: every immediate subfolder containing a project.json is a preset.
 pub fn scan_dir(root: &Path, source: Source, out: &mut Vec<Preset>, errors: &mut Vec<String>) {
-    let Ok(rd) = std::fs::read_dir(root) else { return };
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return;
+    };
     for e in rd.flatten() {
         let dir = e.path();
         let pj = dir.join("project.json");
@@ -223,7 +273,9 @@ mod tests {
 
     #[test]
     fn video_preset() {
-        let v = p(r#"{"file":"clip.mp4","preview":"preview.jpg","title":"Night City","type":"video","tags":["Anime"]}"#);
+        let v = p(
+            r#"{"file":"clip.mp4","preview":"preview.jpg","title":"Night City","type":"video","tags":["Anime"]}"#,
+        );
         assert_eq!(v.kind, PresetType::Video);
         assert_eq!(v.title, "Night City");
         assert_eq!(v.id, "123456");
@@ -235,8 +287,14 @@ mod tests {
 
     #[test]
     fn scene_web_application_types() {
-        assert_eq!(p(r#"{"type":"Scene","file":"scene.json"}"#).kind, PresetType::Scene);
-        assert_eq!(p(r#"{"type":"web","file":"index.html"}"#).kind, PresetType::Web);
+        assert_eq!(
+            p(r#"{"type":"Scene","file":"scene.json"}"#).kind,
+            PresetType::Scene
+        );
+        assert_eq!(
+            p(r#"{"type":"web","file":"index.html"}"#).kind,
+            PresetType::Web
+        );
         let a = p(r#"{"type":"application","file":"x.exe"}"#);
         assert_eq!(a.kind, PresetType::Application);
         assert!(matches!(a.support(), Support::No(m) if m.contains("never launched")));
@@ -276,7 +334,11 @@ mod tests {
     fn scan_folder_tree() {
         let root = std::env::temp_dir().join(format!("litewall-scan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for (id, j) in [("1", r#"{"type":"video","file":"a.mp4","title":"A"}"#), ("2", r#"{"type":"scene","file":"scene.json"}"#), ("3", "{bad")] {
+        for (id, j) in [
+            ("1", r#"{"type":"video","file":"a.mp4","title":"A"}"#),
+            ("2", r#"{"type":"scene","file":"scene.json"}"#),
+            ("3", "{bad"),
+        ] {
             std::fs::create_dir_all(root.join(id)).unwrap();
             std::fs::write(root.join(id).join("project.json"), j).unwrap();
         }
@@ -295,7 +357,12 @@ mod tests {
     fn real_index() {
         let d = super::super::steam::discover(&Default::default());
         let idx = Index::build(&d);
-        eprintln!("{} presets, {} errors, assets={:?}", idx.presets.len(), idx.errors.len(), d.assets_dir());
+        eprintln!(
+            "{} presets, {} errors, assets={:?}",
+            idx.presets.len(),
+            idx.errors.len(),
+            d.assets_dir()
+        );
         assert!(idx.presets.len() > 10);
     }
 }

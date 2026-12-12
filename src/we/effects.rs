@@ -37,6 +37,7 @@ struct Pass {
     target: Option<String>,
     slots: Vec<(u32, TexSrc)>,
     uniforms: Uniforms,
+    needs_resolution_fallback: bool,
     command: Option<(String, String, String)>, // (command, source, target)
 }
 
@@ -61,7 +62,14 @@ pub struct EffectStack {
     layers: HashMap<i64, LayerFx>,
     textures: HashMap<String, Option<Rc<GpuTex>>>,
     white: ID3D11ShaderResourceView,
-    pool: HashMap<(u32, u32, i32, usize), (ID3D11Texture2D, ID3D11RenderTargetView, ID3D11ShaderResourceView)>,
+    pool: HashMap<
+        (u32, u32, i32, usize),
+        (
+            ID3D11Texture2D,
+            ID3D11RenderTargetView,
+            ID3D11ShaderResourceView,
+        ),
+    >,
     screen_copy: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, u32, u32)>,
     active: usize,
     pub skipped: Vec<String>,
@@ -87,11 +95,16 @@ fn rt_src(name: &str) -> TexSrc {
 
 /// `usershadervalues: {"<user property>": "<material constant>"}` resolved against the preset's
 /// current property values → `{"<material constant>": value}`.
-pub fn user_shader_values(mp: &serde_json::Value, props: &serde_json::Map<String, serde_json::Value>) -> serde_json::Map<String, serde_json::Value> {
+pub fn user_shader_values(
+    mp: &serde_json::Value,
+    props: &serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
     let mut out = serde_json::Map::new();
     if let Some(m) = mp.get("usershadervalues").and_then(|u| u.as_object()) {
         for (prop, key) in m {
-            if let (Some(key), Some(v)) = (key.as_str(), props.get(prop).and_then(|p| p.get("value"))) {
+            if let (Some(key), Some(v)) =
+                (key.as_str(), props.get(prop).and_then(|p| p.get("value")))
+            {
                 out.insert(key.to_string(), v.clone());
             }
         }
@@ -101,16 +114,43 @@ pub fn user_shader_values(mp: &serde_json::Value, props: &serde_json::Map<String
 
 /// Stock layer shaders LiteWall draws natively; anything else is a project/workshop shader.
 pub fn is_custom_layer_shader(shader: &str) -> bool {
-    !(shader.is_empty() || shader.starts_with("genericimage") || matches!(shader, "flat" | "composelayer" | "passthrough" | "genericropeparticle"))
+    !(shader.is_empty()
+        || shader.starts_with("genericimage")
+        || matches!(
+            shader,
+            "flat" | "composelayer" | "passthrough" | "genericropeparticle"
+        ))
 }
 
 impl EffectStack {
-    fn empty(gfx: &Gfx) -> EffectStack {
-        let white = gfx.texture_rgba(1, 1, &[255, 255, 255, 255], false).map(|t| t.1).expect("white texture");
-        EffectStack { layers: HashMap::new(), textures: HashMap::new(), white, pool: HashMap::new(), screen_copy: None, active: 0, skipped: vec![], user_props: Default::default() }
+    pub fn trim(&mut self) {
+        self.pool.clear();
+        self.screen_copy = None;
     }
 
-    pub fn build(gfx: &Gfx, desc: &SceneDesc, vfs: &Vfs, warnings: &mut Vec<String>) -> EffectStack {
+    fn empty(gfx: &Gfx) -> EffectStack {
+        let white = gfx
+            .texture_rgba(1, 1, &[255, 255, 255, 255], false)
+            .map(|t| t.1)
+            .expect("white texture");
+        EffectStack {
+            layers: HashMap::new(),
+            textures: HashMap::new(),
+            white,
+            pool: HashMap::new(),
+            screen_copy: None,
+            active: 0,
+            skipped: vec![],
+            user_props: Default::default(),
+        }
+    }
+
+    pub fn build(
+        gfx: &Gfx,
+        desc: &SceneDesc,
+        vfs: &Vfs,
+        warnings: &mut Vec<String>,
+    ) -> EffectStack {
         let mut st = Self::empty(gfx);
         st.user_props = desc.user_props.clone();
         if std::env::var_os("LITEWALL_NO_EFFECTS").is_some() {
@@ -118,7 +158,8 @@ impl EffectStack {
         }
         let mut progs: ProgCache = HashMap::new();
         for l in &desc.layers {
-            let custom = l.kind == super::scene::LayerKind::Image && is_custom_layer_shader(&l.shader);
+            let custom =
+                l.kind == super::scene::LayerKind::Image && is_custom_layer_shader(&l.shader);
             if !l.visible || (l.effects.is_empty() && !custom) {
                 continue;
             }
@@ -129,7 +170,10 @@ impl EffectStack {
                         st.active += 1;
                         fx.effects.push(ef);
                     }
-                    Err(err) => warnings.push(format!("#{} '{}': custom shader '{}' skipped: {err}", l.id, l.name, l.shader)),
+                    Err(err) => warnings.push(format!(
+                        "#{} '{}': custom shader '{}' skipped: {err}",
+                        l.id, l.name, l.shader
+                    )),
                 }
             }
             for e in &l.effects {
@@ -142,7 +186,8 @@ impl EffectStack {
                         fx.effects.push(ef);
                     }
                     Err(err) => {
-                        let msg = format!("#{} '{}': effect {} skipped: {err}", l.id, l.name, e.file);
+                        let msg =
+                            format!("#{} '{}': effect {} skipped: {err}", l.id, l.name, e.file);
                         warnings.push(msg.clone());
                         st.skipped.push(msg);
                     }
@@ -160,7 +205,11 @@ impl EffectStack {
             return t.clone();
         }
         let path = texture_path(name);
-        let r = vfs.read(&path).ok_or_else(|| format!("missing {path}")).and_then(|b| tex::parse(&b)).and_then(|t| upload_tex(gfx, &t));
+        let r = vfs
+            .read(&path)
+            .ok_or_else(|| format!("missing {path}"))
+            .and_then(|b| tex::parse(&b))
+            .and_then(|t| upload_tex(gfx, &t));
         let t = match r {
             Ok(t) => Some(Rc::new(t)),
             Err(e) => {
@@ -172,13 +221,27 @@ impl EffectStack {
         t
     }
 
-    fn load_effect(&mut self, gfx: &Gfx, vfs: &Vfs, progs: &mut ProgCache, e: &super::scene::EffectRef) -> Result<Effect, String> {
-        let short = e.file.trim_end_matches("/effect.json").rsplit('/').next().unwrap_or(&e.file).to_string();
+    fn load_effect(
+        &mut self,
+        gfx: &Gfx,
+        vfs: &Vfs,
+        progs: &mut ProgCache,
+        e: &super::scene::EffectRef,
+    ) -> Result<Effect, String> {
+        let short = e
+            .file
+            .trim_end_matches("/effect.json")
+            .rsplit('/')
+            .next()
+            .unwrap_or(&e.file)
+            .to_string();
         if UNSUPPORTED_EFFECTS.contains(&short.as_str()) {
             return Err("needs simulation/depth features not implemented".into());
         }
         // Debug aid: LITEWALL_SKIP_EFFECTS=shake,pulse disables effects by folder name.
-        if std::env::var("LITEWALL_SKIP_EFFECTS").is_ok_and(|v| v.split(',').any(|x| x.trim() == short)) {
+        if std::env::var("LITEWALL_SKIP_EFFECTS")
+            .is_ok_and(|v| v.split(',').any(|x| x.trim() == short))
+        {
             return Err("disabled by LITEWALL_SKIP_EFFECTS".into());
         }
         let ej = vfs.read_json(&e.file)?;
@@ -190,14 +253,26 @@ impl EffectStack {
                     .filter_map(|f| {
                         Some(Fbo {
                             name: f.get("name")?.as_str()?.to_string(),
-                            scale: f.get("scale").and_then(|s| s.as_u64()).unwrap_or(1).clamp(1, 16) as u32,
-                            format: fbo_format(f.get("format").and_then(|s| s.as_str()).unwrap_or("rgba8888")),
+                            scale: f
+                                .get("scale")
+                                .and_then(|s| s.as_u64())
+                                .unwrap_or(1)
+                                .clamp(1, 16) as u32,
+                            format: fbo_format(
+                                f.get("format")
+                                    .and_then(|s| s.as_str())
+                                    .unwrap_or("rgba8888"),
+                            ),
                         })
                     })
                     .collect()
             })
             .unwrap_or_default();
-        let passes_json = ej.get("passes").and_then(|p| p.as_array()).cloned().unwrap_or_default();
+        let passes_json = ej
+            .get("passes")
+            .and_then(|p| p.as_array())
+            .cloned()
+            .unwrap_or_default();
         if passes_json.is_empty() {
             return Err("effect has no passes".into());
         }
@@ -205,20 +280,53 @@ impl EffectStack {
         let mut material_pass_index = 0usize;
         for pj in &passes_json {
             if let Some(cmd) = pj.get("command").and_then(|c| c.as_str()) {
-                let src = pj.get("source").and_then(|c| c.as_str()).unwrap_or("previous").to_string();
-                let dst = pj.get("target").and_then(|c| c.as_str()).unwrap_or("").to_string();
-                passes.push(Pass { program: None, blend: Blend::Opaque, target: None, slots: vec![], uniforms: Uniforms::new(), command: Some((cmd.to_string(), src, dst)) });
+                let src = pj
+                    .get("source")
+                    .and_then(|c| c.as_str())
+                    .unwrap_or("previous")
+                    .to_string();
+                let dst = pj
+                    .get("target")
+                    .and_then(|c| c.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                passes.push(Pass {
+                    program: None,
+                    blend: Blend::Opaque,
+                    target: None,
+                    slots: vec![],
+                    uniforms: Uniforms::new(),
+                    needs_resolution_fallback: false,
+                    command: Some((cmd.to_string(), src, dst)),
+                });
                 continue;
             }
-            let mat_path = pj.get("material").and_then(|m| m.as_str()).ok_or("pass without material")?;
+            let mat_path = pj
+                .get("material")
+                .and_then(|m| m.as_str())
+                .ok_or("pass without material")?;
             let mat = vfs.read_json(mat_path)?;
-            let mp = mat.get("passes").and_then(|p| p.as_array()).and_then(|a| a.first()).cloned().ok_or("material without passes")?;
+            let mp = mat
+                .get("passes")
+                .and_then(|p| p.as_array())
+                .and_then(|a| a.first())
+                .cloned()
+                .ok_or("material without passes")?;
             let ov = e.passes.get(material_pass_index);
             material_pass_index += 1;
             let binds: BTreeMap<u32, String> = pj
                 .get("bind")
                 .and_then(|b| b.as_array())
-                .map(|a| a.iter().filter_map(|b| Some((b.get("index")?.as_u64()? as u32, b.get("name")?.as_str()?.to_string()))).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|b| {
+                            Some((
+                                b.get("index")?.as_u64()? as u32,
+                                b.get("name")?.as_str()?.to_string(),
+                            ))
+                        })
+                        .collect()
+                })
                 .unwrap_or_default();
             let target = pj.get("target").and_then(|t| t.as_str()).map(String::from);
             passes.push(self.build_pass(gfx, vfs, progs, &mp, ov, &binds, target, &short)?);
@@ -240,116 +348,187 @@ impl EffectStack {
         short: &str,
     ) -> Result<Pass, String> {
         let lookup = |p: &str| vfs.read_string(p);
-        let shader_name = mp.get("shader").and_then(|s| s.as_str()).ok_or("material without shader")?.to_string();
-            let src = shader::load_source(&lookup, &shader_name)?;
+        let shader_name = mp
+            .get("shader")
+            .and_then(|s| s.as_str())
+            .ok_or("material without shader")?
+            .to_string();
+        let src = shader::load_source(&lookup, &shader_name)?;
 
-            let mut tex_names: Vec<Option<String>> = mp
-                .get("textures")
-                .and_then(|t| t.as_array())
-                .map(|a| a.iter().map(|x| x.as_str().map(String::from)).collect())
-                .unwrap_or_default();
-            if let Some(o) = ov {
-                for (i, t) in o.textures.iter().enumerate() {
-                    if let Some(t) = t {
-                        if tex_names.len() <= i {
-                            tex_names.resize(i + 1, None);
-                        }
-                        tex_names[i] = Some(t.clone());
+        let mut tex_names: Vec<Option<String>> = mp
+            .get("textures")
+            .and_then(|t| t.as_array())
+            .map(|a| a.iter().map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        if let Some(o) = ov {
+            for (i, t) in o.textures.iter().enumerate() {
+                if let Some(t) = t {
+                    if tex_names.len() <= i {
+                        tex_names.resize(i + 1, None);
                     }
+                    tex_names[i] = Some(t.clone());
                 }
             }
+        }
 
-            // Combos: shader defaults < material < scene override.
-            let mut combos: BTreeMap<String, i32> = src.combos.iter().map(|c| (c.combo.clone(), c.default)).collect();
-            for m in [mp.get("combos").and_then(|c| c.as_object()), ov.map(|o| &o.combos)].into_iter().flatten() {
-                for (k, v) in m {
-                    if let Some(n) = v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)) {
-                        combos.insert(k.to_ascii_uppercase(), n as i32);
-                    }
+        // Combos: shader defaults < material < scene override.
+        let mut combos: BTreeMap<String, i32> = src
+            .combos
+            .iter()
+            .map(|c| (c.combo.clone(), c.default))
+            .collect();
+        for m in [
+            mp.get("combos").and_then(|c| c.as_object()),
+            ov.map(|o| &o.combos),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for (k, v) in m {
+                if let Some(n) = v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)) {
+                    combos.insert(k.to_ascii_uppercase(), n as i32);
                 }
             }
+        }
 
-            let mut slots: Vec<(u32, TexSrc)> = Vec::new();
-            for u in &src.uniforms {
-                if u.ty != "sampler2D" {
-                    continue;
-                }
-                let Some(slot) = u.name.strip_prefix("g_Texture").and_then(|d| d.parse::<u32>().ok()) else { continue };
-                let mut src_t = if let Some(b) = binds.get(&slot) {
-                    if b == "previous" { TexSrc::Previous } else { rt_src(b) }
-                } else if let Some(Some(n)) = tex_names.get(slot as usize) {
-                    if n.starts_with("_rt_") { rt_src(n) } else { TexSrc::Asset(n.clone()) }
-                } else if slot == 0 {
-                    TexSrc::Previous
-                } else if let Some(d) = u.default_texture() {
-                    if d.starts_with("_rt_") { rt_src(d) } else { TexSrc::Asset(d.to_string()) }
-                } else {
-                    TexSrc::White
-                };
-                if let TexSrc::Asset(n) = &src_t {
-                    if self.texture(gfx, vfs, n).is_none() {
-                        src_t = TexSrc::White;
-                    }
-                }
-                // Optional textures toggle their combo (e.g. MASK) only when actually provided.
-                if let Some(c) = u.combo() {
-                    let provided = !matches!(src_t, TexSrc::White);
-                    let v = if provided { combos.get(c).copied().filter(|v| *v != 0).unwrap_or(1) } else { 0 };
-                    combos.insert(c.to_string(), v);
-                }
-                slots.push((slot, src_t));
+        let mut slots: Vec<(u32, TexSrc)> = Vec::new();
+        for u in &src.uniforms {
+            if u.ty != "sampler2D" {
+                continue;
             }
-            // Audio reactivity is off until Stage 4.
-            combos.insert("AUDIOPROCESSING".into(), 0);
-
-            let key = format!("{shader_name}|{combos:?}");
-            let prog = match progs.get(&key) {
-                Some(r) => r.clone(),
-                None => {
-                    let r = shader::build_program(gfx, &shader_name, &src, &combos).map(Rc::new);
-                    progs.insert(key, r.clone());
-                    r
-                }
-            }?;
-
-            // Uniforms: annotation defaults < material constants < scene constants.
-            let mut uniforms = Uniforms::new();
-            let consts_mat = mp.get("constantshadervalues").and_then(|c| c.as_object());
-            let user_consts = user_shader_values(mp, &self.user_props);
-            for u in &src.uniforms {
-                if u.ty.starts_with("sampler") {
-                    continue;
-                }
-                let mut v = u.default_value().and_then(value_to_floats);
-                if let Some(key) = u.material_key() {
-                    for m in [consts_mat, Some(&user_consts), ov.map(|o| &o.constants)].into_iter().flatten() {
-                        if let Some(x) = m.get(key).or_else(|| u.label().and_then(|l| m.get(l))).and_then(value_to_floats) {
-                            v = Some(x);
-                        }
-                    }
-                }
-                if let Some(v) = v {
-                    uniforms.insert(u.name.clone(), v);
-                }
-            }
-            if std::env::var_os("LITEWALL_TRACE_UNIFORMS").is_some() {
-                crate::log::info(&format!("effect {short} pass uniforms: {uniforms:?}"));
-            }
-            let blend = match mp.get("blending").and_then(|b| b.as_str()).unwrap_or("normal") {
-                "additive" => Blend::Additive,
-                "translucent" => Blend::Alpha,
-                _ => Blend::Opaque,
+            let Some(slot) = u
+                .name
+                .strip_prefix("g_Texture")
+                .and_then(|d| d.parse::<u32>().ok())
+            else {
+                continue;
             };
-        Ok(Pass { program: Some(prog), blend, target, slots, uniforms, command: None })
+            let mut src_t = if let Some(b) = binds.get(&slot) {
+                if b == "previous" {
+                    TexSrc::Previous
+                } else {
+                    rt_src(b)
+                }
+            } else if let Some(Some(n)) = tex_names.get(slot as usize) {
+                if n.starts_with("_rt_") {
+                    rt_src(n)
+                } else {
+                    TexSrc::Asset(n.clone())
+                }
+            } else if slot == 0 {
+                TexSrc::Previous
+            } else if let Some(d) = u.default_texture() {
+                if d.starts_with("_rt_") {
+                    rt_src(d)
+                } else {
+                    TexSrc::Asset(d.to_string())
+                }
+            } else {
+                TexSrc::White
+            };
+            if let TexSrc::Asset(n) = &src_t {
+                if self.texture(gfx, vfs, n).is_none() {
+                    src_t = TexSrc::White;
+                }
+            }
+            // Optional textures toggle their combo (e.g. MASK) only when actually provided.
+            if let Some(c) = u.combo() {
+                let provided = !matches!(src_t, TexSrc::White);
+                let v = if provided {
+                    combos.get(c).copied().filter(|v| *v != 0).unwrap_or(1)
+                } else {
+                    0
+                };
+                combos.insert(c.to_string(), v);
+            }
+            slots.push((slot, src_t));
+        }
+        // Audio reactivity is off until Stage 4.
+        combos.insert("AUDIOPROCESSING".into(), 0);
+
+        let key = format!("{shader_name}|{combos:?}");
+        let prog = match progs.get(&key) {
+            Some(r) => r.clone(),
+            None => {
+                let r = shader::build_program(gfx, &shader_name, &src, &combos).map(Rc::new);
+                progs.insert(key, r.clone());
+                r
+            }
+        }?;
+
+        // Uniforms: annotation defaults < material constants < scene constants.
+        let mut uniforms = Uniforms::new();
+        let consts_mat = mp.get("constantshadervalues").and_then(|c| c.as_object());
+        let user_consts = user_shader_values(mp, &self.user_props);
+        for u in &src.uniforms {
+            if u.ty.starts_with("sampler") {
+                continue;
+            }
+            let mut v = u.default_value().and_then(value_to_floats);
+            if let Some(key) = u.material_key() {
+                for m in [consts_mat, Some(&user_consts), ov.map(|o| &o.constants)]
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(x) = m
+                        .get(key)
+                        .or_else(|| u.label().and_then(|l| m.get(l)))
+                        .and_then(value_to_floats)
+                    {
+                        v = Some(x);
+                    }
+                }
+            }
+            if let Some(v) = v {
+                uniforms.insert(u.name.clone(), v);
+            }
+        }
+        if std::env::var_os("LITEWALL_TRACE_UNIFORMS").is_some() {
+            crate::log::info(&format!("effect {short} pass uniforms: {uniforms:?}"));
+        }
+        let blend = match mp
+            .get("blending")
+            .and_then(|b| b.as_str())
+            .unwrap_or("normal")
+        {
+            "additive" => Blend::Additive,
+            "translucent" => Blend::Alpha,
+            _ => Blend::Opaque,
+        };
+        let needs_resolution_fallback = !uniforms.contains_key("g_Texture0Resolution")
+            && !slots.iter().any(|(slot, _)| *slot == 0);
+        Ok(Pass {
+            program: Some(prog),
+            blend,
+            target,
+            slots,
+            uniforms,
+            needs_resolution_fallback,
+            command: None,
+        })
     }
 
     /// A layer whose own material uses a non-stock shader (e.g. `flowimage`): run that material
     /// as the first pass so the layer looks as authored instead of showing its raw texture 0.
-    fn material_effect(&mut self, gfx: &Gfx, vfs: &Vfs, progs: &mut ProgCache, mat_path: &str) -> Result<Effect, String> {
+    fn material_effect(
+        &mut self,
+        gfx: &Gfx,
+        vfs: &Vfs,
+        progs: &mut ProgCache,
+        mat_path: &str,
+    ) -> Result<Effect, String> {
         let mat = vfs.read_json(mat_path)?;
-        let mp = mat.get("passes").and_then(|p| p.as_array()).and_then(|a| a.first()).cloned().ok_or("material without passes")?;
+        let mp = mat
+            .get("passes")
+            .and_then(|p| p.as_array())
+            .and_then(|a| a.first())
+            .cloned()
+            .ok_or("material without passes")?;
         let pass = self.build_pass(gfx, vfs, progs, &mp, None, &BTreeMap::new(), None, mat_path)?;
-        Ok(Effect { passes: vec![pass], fbos: vec![] })
+        Ok(Effect {
+            passes: vec![pass],
+            fbos: vec![],
+        })
     }
 
     pub fn animated(&self) -> bool {
@@ -362,7 +541,14 @@ impl EffectStack {
         self.layers.contains_key(&id)
     }
 
-    fn rt(&mut self, gfx: &Gfx, w: u32, h: u32, fmt: DXGI_FORMAT, slot: usize) -> Option<(ID3D11RenderTargetView, ID3D11ShaderResourceView)> {
+    fn rt(
+        &mut self,
+        gfx: &Gfx,
+        w: u32,
+        h: u32,
+        fmt: DXGI_FORMAT,
+        slot: usize,
+    ) -> Option<(ID3D11RenderTargetView, ID3D11ShaderResourceView)> {
         let key = (w, h, fmt.0, slot);
         if !self.pool.contains_key(&key) {
             let r = gfx.render_texture(w, h, fmt).ok()?;
@@ -391,11 +577,16 @@ impl EffectStack {
                     BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
                     CPUAccessFlags: 0,
                     MiscFlags: 0,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
                     ..d
                 };
                 let mut tex = None;
-                gfx.device.CreateTexture2D(&desc, None, Some(&mut tex)).ok()?;
+                gfx.device
+                    .CreateTexture2D(&desc, None, Some(&mut tex))
+                    .ok()?;
                 let tex = tex?;
                 let srv = gfx.srv(&tex, d.Format).ok()?;
                 self.screen_copy = Some((tex, srv, d.Width, d.Height));
@@ -407,20 +598,51 @@ impl EffectStack {
     }
 
     fn needs_screen(&self, id: i64) -> bool {
-        self.layers.get(&id).is_some_and(|fx| fx.effects.iter().any(|e| e.passes.iter().any(|p| p.slots.iter().any(|(_, s)| matches!(s, TexSrc::Screen)))))
+        self.layers.get(&id).is_some_and(|fx| {
+            fx.effects.iter().any(|e| {
+                e.passes
+                    .iter()
+                    .any(|p| p.slots.iter().any(|(_, s)| matches!(s, TexSrc::Screen)))
+            })
+        })
     }
 
     /// Run a layer's effect chain offscreen and composite it into the target.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_layer(&mut self, gfx: &Gfx, id: i64, srv: &ID3D11ShaderResourceView, uv: [f32; 4], m: &Affine, w: f32, h: f32, tint: [f32; 4], blend: Blend, mode: i32, time: f32, t: &DrawTarget) {
+    pub fn draw_layer(
+        &mut self,
+        gfx: &Gfx,
+        id: i64,
+        srv: &ID3D11ShaderResourceView,
+        uv: [f32; 4],
+        m: &Affine,
+        w: f32,
+        h: f32,
+        tint: [f32; 4],
+        blend: Blend,
+        mode: i32,
+        time: f32,
+        t: &DrawTarget,
+    ) {
         // Offscreen resolution = the layer's on-screen pixel footprint (capped).
         let sx = (m.m[0].hypot(m.m[3]) * t.w as f32 / 2.0 * w).abs();
         let sy = (m.m[1].hypot(m.m[4]) * t.h as f32 / 2.0 * h).abs();
-        let (rw, rh) = ((sx.round() as u32).clamp(1, 4096), (sy.round() as u32).clamp(1, 4096));
-        let Some((a_rtv, a_srv)) = self.rt(gfx, rw, rh, DXGI_FORMAT_R8G8B8A8_UNORM, 0) else { return };
-        let Some((b_rtv, b_srv)) = self.rt(gfx, rw, rh, DXGI_FORMAT_R8G8B8A8_UNORM, 1) else { return };
+        let (rw, rh) = (
+            (sx.round() as u32).clamp(1, 4096),
+            (sy.round() as u32).clamp(1, 4096),
+        );
+        let Some((a_rtv, a_srv)) = self.rt(gfx, rw, rh, DXGI_FORMAT_R8G8B8A8_UNORM, 0) else {
+            return;
+        };
+        let Some((b_rtv, b_srv)) = self.rt(gfx, rw, rh, DXGI_FORMAT_R8G8B8A8_UNORM, 1) else {
+            return;
+        };
 
-        let screen = if self.needs_screen(id) { self.copy_screen(gfx, t) } else { None };
+        let screen = if self.needs_screen(id) {
+            self.copy_screen(gfx, t)
+        } else {
+            None
+        };
 
         // Source image → A.
         gfx.bind_target(&a_rtv, rw, rh);
@@ -428,12 +650,23 @@ impl EffectStack {
         gfx.set_blend(Blend::Opaque);
         // WE applies the layer colour/brightness in the layer's own (base) pass, *before* its
         // effects; generator effects (e.g. swirls on a black solid) must not be re-tinted.
-        gfx.draw_quad(&QuadCB { uvr: uv, tint: [tint[0], tint[1], tint[2], 1.0], ..Default::default() }, Pixel::Rgba, &[Some(srv.clone())], &gfx.sampler_linear);
+        gfx.draw_quad(
+            &QuadCB {
+                uvr: uv,
+                tint: [tint[0], tint[1], tint[2], 1.0],
+                ..Default::default()
+            },
+            Pixel::Rgba,
+            &[Some(srv.clone())],
+            &gfx.sampler_linear,
+        );
 
         let mut cur = (a_srv, a_rtv);
         let mut other = (b_srv, b_rtv);
-        let Some(fx) = self.layers.remove(&id) else { return };
-        for e in &fx.effects {
+        let Some(mut fx) = self.layers.remove(&id) else {
+            return;
+        };
+        for e in &mut fx.effects {
             let mut named: HashMap<String, NamedRt> = HashMap::new();
             for (i, f) in e.fbos.iter().enumerate() {
                 let (fw, fh) = ((rw / f.scale).max(1), (rh / f.scale).max(1));
@@ -441,45 +674,70 @@ impl EffectStack {
                     named.insert(f.name.clone(), (s, r, fw, fh));
                 }
             }
-            for p in &e.passes {
+            for p in &mut e.passes {
                 if let Some((cmd, src, dst)) = &p.command {
                     if cmd == "swap" {
-                        if let (Some(a), Some(b)) = (named.get(src).cloned(), named.get(dst).cloned()) {
+                        if let (Some(a), Some(b)) =
+                            (named.get(src).cloned(), named.get(dst).cloned())
+                        {
                             named.insert(src.clone(), b);
                             named.insert(dst.clone(), a);
                         }
                     } else if cmd == "copy" {
-                        let s = if src == "previous" { Some(cur.0.clone()) } else { named.get(src).map(|x| x.0.clone()) };
+                        let s = if src == "previous" {
+                            Some(cur.0.clone())
+                        } else {
+                            named.get(src).map(|x| x.0.clone())
+                        };
                         if let (Some(s), Some((_, drtv, dw, dh))) = (s, named.get(dst).cloned()) {
                             gfx.bind_target(&drtv, dw, dh);
                             gfx.set_blend(Blend::Opaque);
-                            gfx.draw_quad(&QuadCB::default(), Pixel::Rgba, &[Some(s)], &gfx.sampler_linear);
+                            gfx.draw_quad(
+                                &QuadCB::default(),
+                                Pixel::Rgba,
+                                &[Some(s)],
+                                &gfx.sampler_linear,
+                            );
                         }
                     }
                     continue;
                 }
                 let Some(prog) = &p.program else { continue };
-                let (out_rtv, ow, oh, to_named) = match p.target.as_ref().and_then(|n| named.get(n)) {
+                let (out_rtv, ow, oh, to_named) = match p.target.as_ref().and_then(|n| named.get(n))
+                {
                     Some((_, r, fw, fh)) => (r.clone(), *fw, *fh, true),
                     None => (other.1.clone(), rw, rh, false),
                 };
-                let mut srvs: Vec<Option<ID3D11ShaderResourceView>> = vec![None; 8];
-                let mut samplers: Vec<Option<ID3D11SamplerState>> = vec![Some(gfx.sampler_linear.clone()); 8];
-                let mut u = p.uniforms.clone();
+                let mut srvs = std::array::from_fn::<_, 8, _>(|_| None);
+                let mut samplers =
+                    std::array::from_fn::<_, 8, _>(|_| Some(gfx.sampler_linear.clone()));
+                let u = &mut p.uniforms;
                 for (slot, s) in &p.slots {
                     let full = [rw as f32, rh as f32, rw as f32, rh as f32];
                     let (v, res, wrap) = match s {
                         TexSrc::Previous => (cur.0.clone(), full, false),
                         TexSrc::Rt(n) => match named.get(n) {
-                            Some((sv, _, fw, fh)) => (sv.clone(), [*fw as f32, *fh as f32, *fw as f32, *fh as f32], false),
+                            Some((sv, _, fw, fh)) => (
+                                sv.clone(),
+                                [*fw as f32, *fh as f32, *fw as f32, *fh as f32],
+                                false,
+                            ),
                             None => (cur.0.clone(), full, false),
                         },
-                        TexSrc::Screen => (screen.clone().unwrap_or_else(|| self.white.clone()), [t.w as f32, t.h as f32, t.w as f32, t.h as f32], false),
+                        TexSrc::Screen => (
+                            screen.clone().unwrap_or_else(|| self.white.clone()),
+                            [t.w as f32, t.h as f32, t.w as f32, t.h as f32],
+                            false,
+                        ),
                         TexSrc::Asset(n) => match self.textures.get(n).cloned().flatten() {
                             Some(gt) => {
                                 let tw = gt.width as f32 / gt.uv[2].max(1e-6);
                                 let th = gt.height as f32 / gt.uv[3].max(1e-6);
-                                (gt.srvs[0].clone(), [tw, th, gt.width as f32, gt.height as f32], !gt.clamp)
+                                (
+                                    gt.srvs[0].clone(),
+                                    [tw, th, gt.width as f32, gt.height as f32],
+                                    !gt.clamp,
+                                )
                             }
                             None => (self.white.clone(), [1.0; 4], false),
                         },
@@ -491,21 +749,47 @@ impl EffectStack {
                             samplers[*slot as usize] = Some(gfx.sampler_wrap.clone());
                         }
                     }
-                    u.insert(format!("g_Texture{slot}Resolution"), res.to_vec());
+                    const RES: [&str; 8] = [
+                        "g_Texture0Resolution",
+                        "g_Texture1Resolution",
+                        "g_Texture2Resolution",
+                        "g_Texture3Resolution",
+                        "g_Texture4Resolution",
+                        "g_Texture5Resolution",
+                        "g_Texture6Resolution",
+                        "g_Texture7Resolution",
+                    ];
+                    if let Some(key) = RES.get(*slot as usize) {
+                        update_uniform(u, key, &res);
+                    } else {
+                        update_uniform(u, &format!("g_Texture{slot}Resolution"), &res);
+                    }
                 }
-                u.entry("g_Texture0Resolution".into()).or_insert(vec![rw as f32, rh as f32, rw as f32, rh as f32]);
-                set_globals(&mut u, time, ow, oh, t);
+                if p.needs_resolution_fallback {
+                    update_uniform(
+                        u,
+                        "g_Texture0Resolution",
+                        &[rw as f32, rh as f32, rw as f32, rh as f32],
+                    );
+                }
+                set_globals(u, time, ow, oh, t);
                 gfx.bind_target(&out_rtv, ow, oh);
                 if !to_named {
-                    unsafe { gfx.ctx.ClearRenderTargetView(&out_rtv, &[0.0, 0.0, 0.0, 0.0]) };
+                    unsafe {
+                        gfx.ctx
+                            .ClearRenderTargetView(&out_rtv, &[0.0, 0.0, 0.0, 0.0])
+                    };
                 }
                 gfx.set_blend(p.blend);
-                prog.bind(gfx, &u);
+                prog.bind(gfx, u);
                 unsafe {
                     gfx.ctx.PSSetShaderResources(0, Some(&srvs));
                     gfx.ctx.PSSetSamplers(0, Some(&samplers));
                     gfx.ctx.Draw(4, 0);
-                    gfx.ctx.PSSetShaderResources(0, Some(&[None, None, None, None, None, None, None, None]));
+                    gfx.ctx.PSSetShaderResources(
+                        0,
+                        Some(&[None, None, None, None, None, None, None, None]),
+                    );
                 }
                 if !to_named {
                     std::mem::swap(&mut cur, &mut other);
@@ -522,7 +806,15 @@ impl EffectStack {
     }
 
     /// Draw a layer quad into the target, honouring WE's colour blend modes.
-    pub fn composite(&mut self, gfx: &Gfx, t: &DrawTarget, cb: &QuadCB, srv: &ID3D11ShaderResourceView, blend: Blend, mode: i32) {
+    pub fn composite(
+        &mut self,
+        gfx: &Gfx,
+        t: &DrawTarget,
+        cb: &QuadCB,
+        srv: &ID3D11ShaderResourceView,
+        blend: Blend,
+        mode: i32,
+    ) {
         if mode > 0 && mode != 31 && mode != 32 {
             if let Some(screen) = self.copy_screen(gfx, t) {
                 gfx.bind_target(t.rtv, t.w, t.h);
@@ -535,8 +827,46 @@ impl EffectStack {
     }
 }
 
+#[test]
+fn globals_reuse_storage_across_targets() {
+    let gfx = Gfx::new().unwrap();
+    let (_, rtv, _) = gfx
+        .render_texture(8, 8, DXGI_FORMAT_R8G8B8A8_UNORM)
+        .unwrap();
+    let mut t = DrawTarget {
+        rtv: &rtv,
+        w: 8,
+        h: 8,
+        fit: crate::config::Fit::Cover,
+        time: 0.0,
+        screen: [0; 4],
+    };
+    let mut u = Uniforms::new();
+    u.insert("g_Alpha".into(), vec![0.25]);
+    set_globals(&mut u, 1.0, 8, 8, &t);
+    let ptr = u["g_Time"].as_ptr();
+    t.w = 4;
+    set_globals(&mut u, 2.0, 4, 8, &t);
+    assert_eq!(u["g_Time"], [2.0]);
+    assert_eq!(u["g_Screen"], [4.0, 8.0, 0.5]);
+    assert_eq!(u["g_TexelSize"], [0.25, 0.125]);
+    assert_eq!(u["g_Alpha"], [0.25]);
+    assert_eq!(ptr, u["g_Time"].as_ptr());
+}
+
+fn update_uniform(u: &mut Uniforms, key: &str, values: &[f32]) {
+    if let Some(buf) = u.get_mut(key) {
+        buf.clear();
+        buf.extend_from_slice(values);
+    } else {
+        u.insert(key.into(), values.to_vec());
+    }
+}
+
 fn set_globals(u: &mut Uniforms, time: f32, w: u32, h: u32, t: &DrawTarget) {
-    let ident = vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let ident = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
     for m in [
         "g_ModelViewProjectionMatrix",
         "g_ModelViewProjectionMatrixInverse",
@@ -549,22 +879,37 @@ fn set_globals(u: &mut Uniforms, time: f32, w: u32, h: u32, t: &DrawTarget) {
         "g_EffectModelViewProjectionMatrixInverse",
         "g_EffectModelMatrix",
     ] {
-        u.insert(m.into(), ident.clone());
+        update_uniform(u, m, &ident);
     }
-    u.insert("g_Time".into(), vec![time]);
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() % 86400).unwrap_or(0);
-    u.insert("g_Daytime".into(), vec![secs as f32 / 86400.0]);
-    u.insert("g_TexelSize".into(), vec![1.0 / w as f32, 1.0 / h as f32]);
-    u.insert("g_TexelSizeHalf".into(), vec![0.5 / w as f32, 0.5 / h as f32]);
-    u.insert("g_Screen".into(), vec![t.w as f32, t.h as f32, t.w as f32 / t.h.max(1) as f32]);
+    update_uniform(u, "g_Time", &[time]);
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() % 86400)
+        .unwrap_or(0);
+    update_uniform(u, "g_Daytime", &[secs as f32 / 86400.0]);
+    update_uniform(u, "g_TexelSize", &[1.0 / w as f32, 1.0 / h as f32]);
+    update_uniform(u, "g_TexelSizeHalf", &[0.5 / w as f32, 0.5 / h as f32]);
+    update_uniform(
+        u,
+        "g_Screen",
+        &[t.w as f32, t.h as f32, t.w as f32 / t.h.max(1) as f32],
+    );
     let c = cursor_uv(t);
-    u.insert("g_PointerPosition".into(), c.to_vec());
-    u.insert("g_PointerPositionLast".into(), c.to_vec());
-    u.insert("g_ParallaxPosition".into(), vec![0.5, 0.5]);
-    u.entry("g_Color".into()).or_insert(vec![1.0, 1.0, 1.0]);
-    u.entry("g_Alpha".into()).or_insert(vec![1.0]);
-    u.entry("g_UserAlpha".into()).or_insert(vec![1.0]);
-    u.entry("g_Brightness".into()).or_insert(vec![1.0]);
+    update_uniform(u, "g_PointerPosition", &c);
+    update_uniform(u, "g_PointerPositionLast", &c);
+    update_uniform(u, "g_ParallaxPosition", &[0.5, 0.5]);
+    if !u.contains_key("g_Color") {
+        u.insert("g_Color".into(), vec![1.0, 1.0, 1.0]);
+    }
+    if !u.contains_key("g_Alpha") {
+        u.insert("g_Alpha".into(), vec![1.0]);
+    }
+    if !u.contains_key("g_UserAlpha") {
+        u.insert("g_UserAlpha".into(), vec![1.0]);
+    }
+    if !u.contains_key("g_Brightness") {
+        u.insert("g_Brightness".into(), vec![1.0]);
+    }
 }
 
 /// Cursor position in the target's UV space (0.5,0.5 when unknown).
@@ -577,23 +922,41 @@ pub fn cursor_uv(t: &DrawTarget) -> [f32; 2] {
     if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) }.is_err() {
         return [0.5, 0.5];
     }
-    [((p.x - l) as f32 / (r - l) as f32).clamp(0.0, 1.0), ((p.y - tp) as f32 / (b - tp) as f32).clamp(0.0, 1.0)]
+    [
+        ((p.x - l) as f32 / (r - l) as f32).clamp(0.0, 1.0),
+        ((p.y - tp) as f32 / (b - tp) as f32).clamp(0.0, 1.0),
+    ]
 }
 
 /// Compile every effect in `assets/effects` with default settings (used by `litewall shaders`).
 pub fn coverage(gfx: &Gfx, assets: &std::path::Path) -> Vec<(String, Result<usize, String>)> {
     let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(assets.join("effects")) else { return out };
-    let mut dirs: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.join("effect.json").is_file()).collect();
+    let Ok(rd) = std::fs::read_dir(assets.join("effects")) else {
+        return out;
+    };
+    let mut dirs: Vec<_> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("effect.json").is_file())
+        .collect();
     dirs.sort();
     for d in dirs {
         let name = d.file_name().unwrap().to_string_lossy().into_owned();
         let vfs = Vfs::new(Some(&d), None, Some(assets));
         let mut stack = EffectStack::empty(gfx);
         let mut progs = HashMap::new();
-        let e = super::scene::EffectRef { file: "effect.json".into(), name: name.clone(), visible: true, passes: vec![] };
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stack.load_effect(gfx, &vfs, &mut progs, &e).map(|ef| ef.passes.len())))
-            .unwrap_or_else(|_| Err("panic".into()));
+        let e = super::scene::EffectRef {
+            file: "effect.json".into(),
+            name: name.clone(),
+            visible: true,
+            passes: vec![],
+        };
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            stack
+                .load_effect(gfx, &vfs, &mut progs, &e)
+                .map(|ef| ef.passes.len())
+        }))
+        .unwrap_or_else(|_| Err("panic".into()));
         out.push((name, r));
     }
     out
