@@ -100,6 +100,12 @@ fn load_preset_depth(
             }
             load_preset_depth(ctx, &format!("workshop:{dep}"), depth + 1, overrides)
         }
+        PresetType::Web => {
+            if !ctx.cfg.web_wallpapers {
+                return Err(format!("{}: {}", p.title, crate::we::project::WEB_OFF));
+            }
+            Ok(Box::new(crate::web::load(&p, &overrides)?))
+        }
         _ => match p.support() {
             Support::No(why) => Err(format!("{} '{}': unsupported: {why}", p.id, p.title)),
             _ => Err(format!("{}: unsupported", p.id)),

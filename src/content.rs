@@ -37,6 +37,13 @@ pub trait Content {
     /// (decoders) that can be recreated on resume.
     fn trim(&mut self) {}
     /// Only standalone players can migrate after releasing all device resources.
+    fn web_ref(&self) -> bool {
+        false
+    }
+    /// Web content draws itself into the surface windows (no swapchain).
+    fn web(&mut self) -> Option<&mut crate::web::WebContent> {
+        None
+    }
     fn video(&mut self) -> Option<&mut crate::media::video::VideoPlayer> {
         None
     }

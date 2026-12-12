@@ -119,11 +119,37 @@ fn find<'a>(idx: &'a Index, id: &str) -> Option<&'a Preset> {
 }
 
 /// Grade what can be known without loading.
-pub fn static_verdict(p: &Preset, idx: &Index) -> Option<Verdict> {
-    static_depth(p, idx, 0)
+pub fn static_verdict(p: &Preset, idx: &Index, web_on: bool) -> Option<Verdict> {
+    static_depth(p, idx, 0, web_on)
 }
 
-fn static_depth(p: &Preset, idx: &Index, depth: u32) -> Option<Verdict> {
+fn web_verdict(p: &Preset, web_on: bool) -> Verdict {
+    if !web_on {
+        return Verdict::new(Grade::Red, vec![crate::we::project::WEB_OFF.into()]);
+    }
+    let Some(entry) = p.file.as_deref().filter(|f| p.dir.join(f).is_file()) else {
+        return Verdict::new(Grade::Red, vec!["web page file is missing".into()]);
+    };
+    if crate::web::runtime_version().is_none() {
+        return Verdict::new(
+            Grade::Red,
+            vec!["the Microsoft Edge WebView2 Runtime is not installed".into()],
+        );
+    }
+    let project = std::fs::read(p.dir.join("project.json"))
+        .ok()
+        .and_then(|b| crate::we::project::parse_json_lenient(&b).ok())
+        .unwrap_or(Value::Null);
+    let issues = crate::web::issues_for(&p.dir, entry, &project);
+    let grade = if issues.is_empty() {
+        Grade::Green
+    } else {
+        Grade::Yellow
+    };
+    Verdict::new(grade, issues)
+}
+
+fn static_depth(p: &Preset, idx: &Index, depth: u32, web_on: bool) -> Option<Verdict> {
     match &p.kind {
         PresetType::Video | PresetType::Scene => {
             let entry = p.entry_path();
@@ -154,13 +180,14 @@ fn static_depth(p: &Preset, idx: &Index, depth: u32) -> Option<Verdict> {
                     vec!["preset chain too deep".into()],
                 ));
             }
-            static_depth(base, idx, depth + 1).map(|mut v| {
+            static_depth(base, idx, depth + 1, web_on).map(|mut v| {
                 if let Some(r) = v.reasons.first_mut() {
                     *r = format!("base wallpaper '{}': {r}", base.title);
                 }
                 v
             })
         }
+        PresetType::Web => Some(web_verdict(p, web_on)),
         _ => match p.support() {
             Support::No(why) => Some(Verdict::new(Grade::Red, vec![why])),
             _ => None,
@@ -185,7 +212,7 @@ pub fn items(cfg: &Config) -> Vec<Item> {
                 p.entry_path()
                     .filter(|f| is_image_path(f) || is_video_path(f))
             }),
-            fixed: static_verdict(p, &idx),
+            fixed: static_verdict(p, &idx, cfg.web_wallpapers),
         })
         .collect();
     let mut files: Vec<PathBuf> = d

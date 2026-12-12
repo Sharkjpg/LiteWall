@@ -77,12 +77,18 @@ impl Slot {
 // Retire the device only on the last pause. Charge retained frames even if
 // their owner is playing again and hasn't finished the decoder handoff yet.
 fn video_trim_plan(slots: &mut HashMap<String, Slot>, now: Instant) -> Option<(bool, usize)> {
-    if !slots.values().any(|s| !s.trimmed && s.trim_due(now)) {
+    if !slots
+        .values()
+        .any(|s| !s.trimmed && s.trim_due(now) && !s.content.web_ref())
+    {
         return None;
     }
     let mut retire = true;
     let mut budget = 96usize * 1024 * 1024;
     for slot in slots.values_mut() {
+        if slot.content.web().is_some() {
+            continue; // separate processes; never holds the D3D device
+        }
         retire &= slot.trim_due(now);
         budget = budget.saturating_sub(slot.content.video()?.buffered_bytes());
     }
@@ -168,6 +174,9 @@ pub struct Daemon {
     device_lost: bool,
     ws_trimmed: bool,
     trim_after_load: Option<Instant>,
+    web_trim: crate::web::Trimmer,
+    /// Trim web processes at this time regardless of budget (set shortly after a pause).
+    web_trim_force: Option<Instant>,
     occ_checks: u64,
     occ_time: Duration,
     hooks: Vec<HWINEVENTHOOK>,
@@ -211,6 +220,21 @@ fn mem_info() -> (u64, u64, u64) {
             pmc.PrivateUsage as u64,
             pmc.PeakWorkingSetSize as u64,
         )
+    }
+}
+
+fn mem_info_private_ws() -> u64 {
+    unsafe {
+        let mut pmc = PROCESS_MEMORY_COUNTERS_EX2 {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+            ..Default::default()
+        };
+        let _ = GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            &mut pmc as *mut PROCESS_MEMORY_COUNTERS_EX2 as *mut PROCESS_MEMORY_COUNTERS,
+            pmc.cb,
+        );
+        pmc.PrivateWorkingSetSize as u64
     }
 }
 
@@ -316,6 +340,8 @@ impl Daemon {
             device_lost: false,
             ws_trimmed: false,
             trim_after_load: None,
+            web_trim: Default::default(),
+            web_trim_force: None,
             occ_checks: 0,
             occ_time: Duration::ZERO,
             hooks,
@@ -495,12 +521,64 @@ impl Daemon {
                     crate::info!("resume {key}");
                 } else {
                     slot.paused_since = Some(now);
+                    if slot.content.web_ref() {
+                        self.web_trim_force = Some(now + Duration::from_millis(1500));
+                    }
                     crate::info!("pause {key}");
                 }
             }
         }
         if self.slots.values().any(|s| s.playing) {
             self.ws_trimmed = false;
+        }
+        self.sync_web();
+    }
+
+    /// Web wallpapers draw into their own child windows: give every display showing one a
+    /// view sized to it, visible only while that display is uncovered and not paused.
+    fn sync_web(&mut self) {
+        let global_pause = self.user_paused || self.locked;
+        let default_fps = if self.cfg.fps_cap > 0 {
+            self.cfg.fps_cap
+        } else {
+            crate::web::DEFAULT_FPS
+        };
+        let mut released = false;
+        let mut boost = false;
+        for (key, slot) in self.slots.iter_mut() {
+            let Some(web) = slot.content.web() else {
+                continue;
+            };
+            let mut targets = vec![];
+            for s in self
+                .surfaces
+                .iter_mut()
+                .filter(|s| s.key.as_deref() == Some(key))
+            {
+                released |= s.output.take().is_some();
+                let visible = !global_pause && s.covered.is_none();
+                // Only a user pause leaves the desktop in view; covered/locked need no still.
+                let still = !visible && self.user_paused && !self.locked && s.covered.is_none();
+                if !still {
+                    s.still = None;
+                }
+                targets.push(crate::web::Target {
+                    hwnd: s.hwnd,
+                    w: s.w,
+                    h: s.h,
+                    fps: if s.cap > 0 { s.cap } else { default_fps },
+                    visible,
+                    still,
+                });
+            }
+            web.sync(&targets);
+            boost = true;
+        }
+        if boost {
+            self.web_trim.boost(Instant::now());
+        }
+        if released {
+            self.gfx.trim();
         }
     }
 
@@ -544,6 +622,12 @@ impl Daemon {
 
     fn render_surface(&mut self, i: usize, now: Instant) {
         let s = &mut self.surfaces[i];
+        if let Some(slot) = s.key.as_ref().and_then(|k| self.slots.get_mut(k)) {
+            if slot.content.web().is_some() {
+                s.dirty = false;
+                return;
+            }
+        }
         // No allocations for unassigned monitors. Keep the last presented image
         // resident during pause so Explorer never sees an empty video frame.
         if s.output.is_none() {
@@ -649,6 +733,9 @@ impl Daemon {
             self.surfaces[i].output = None;
         }
         for s in self.slots.values_mut() {
+            if s.content.web().is_some() {
+                continue;
+            }
             if !s.trimmed && s.trim_due(now) {
                 s.content
                     .video()
@@ -702,6 +789,16 @@ impl Daemon {
             .and_then(desktop::Still::pixels)
         {
             Some(image) => image,
+            None if self.surfaces[i]
+                .key
+                .as_ref()
+                .and_then(|k| self.slots.get(k))
+                .is_some_and(|s| s.content.web_ref()) =>
+            {
+                return Err(
+                    "a playing web wallpaper can't be snapshotted; pause first (the paused frame is saved)".into(),
+                )
+            }
             None => self.capture(i)?,
         };
         image::save_buffer(out, &px, w, h, image::ExtendedColorType::Rgba8)
@@ -746,6 +843,21 @@ impl Daemon {
             "working_set_mb": ws as f64 / 1048576.0,
             "private_mb": private as f64 / 1048576.0,
             "peak_working_set_mb": peak as f64 / 1048576.0,
+            "web": if self.slots.values().any(|s| s.content.web_ref()) {
+                let m = crate::web::child_memory();
+                json!({
+                    "daemon_private_working_set_mb": mem_info_private_ws() as f64 / 1048576.0,
+                    "budget_mb": self.cfg.web_memory_mb,
+                    "trims": self.web_trim.trims,
+                    "over_budget_trims": self.web_trim.over_budget,
+                    "processes": m.processes,
+                    "private_working_set_mb": m.private_ws as f64 / 1048576.0,
+                    "commit_mb": m.commit as f64 / 1048576.0,
+                    "working_set_mb": m.working_set as f64 / 1048576.0,
+                })
+            } else {
+                Value::Null
+            },
             "decoders_active": self.slots.values().filter(|s| !s.trimmed).count(),
             "occlusion_checks": self.occ_checks,
             "occlusion_avg_us": if self.occ_checks > 0 { self.occ_time.as_micros() as u64 / self.occ_checks } else { 0 },
@@ -843,6 +955,18 @@ impl Daemon {
                     ))
                 } else {
                     fail(errs.join("; "))
+                }
+            }
+            "web" => {
+                let on = req.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+                self.cfg.web_wallpapers = on;
+                if let Err(e) = self.cfg.save() {
+                    return fail(format!("save config: {e}"));
+                }
+                self.slots.clear();
+                match self.rebuild_surfaces() {
+                    Ok(()) => ok(format!("web wallpapers {}", if on { "on" } else { "off" })),
+                    Err(e) => fail(e),
                 }
             }
             "reload" => {
@@ -1084,7 +1208,77 @@ impl Daemon {
             );
         }
 
+        // Paused web pages: put their captured frame up, then let them hide and suspend.
+        let caps: Vec<crate::web::Captured> = self
+            .slots
+            .values_mut()
+            .filter_map(|s| s.content.web())
+            .flat_map(|w| w.take_stills())
+            .collect();
+        if !caps.is_empty() {
+            for c in caps {
+                let Some(s) = self.surfaces.iter_mut().find(|s| s.hwnd == c.hwnd) else {
+                    continue;
+                };
+                if c.rgba.is_empty() || !self.user_paused || s.covered.is_some() {
+                    continue;
+                }
+                let Some(parent) = self.parent.as_ref() else {
+                    continue;
+                };
+                match desktop::Still::new(parent, s.mon.rect, c.rgba) {
+                    Ok(still) => s.still = Some(still),
+                    Err(e) => crate::warn!("web still: {e}"),
+                }
+            }
+            // The still is painted; its pixels needn't stay resident.
+            unsafe {
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
+            self.sync_web();
+            // The page only hides and suspends now; trim once it has settled.
+            self.web_trim_force = Some(now + Duration::from_secs(1));
+        }
+
+        // Web engine RAM budget (see web::Trimmer).
+        if self.slots.values().any(|s| s.content.web_ref()) {
+            let force = self.web_trim_force.is_some_and(|t| now >= t);
+            if force || self.web_trim.next_check.is_none_or(|t| now >= t) {
+                if force {
+                    self.web_trim_force = None;
+                }
+                let own = mem_info_private_ws();
+                if self.web_trim.tick(now, self.cfg.web_memory_mb, own, force) {
+                    let m = crate::web::child_memory();
+                    crate::info!(
+                        "web: trimmed{} -> {:.1} MB in {} process(es) + daemon {:.1} MB",
+                        if force { " (paused)" } else { " (over budget)" },
+                        m.private_ws as f64 / 1048576.0,
+                        m.processes,
+                        mem_info_private_ws() as f64 / 1048576.0
+                    );
+                }
+                if !self
+                    .slots
+                    .values()
+                    .any(|s| s.playing && s.content.web_ref())
+                {
+                    // Nothing is running; pages stay cold. Check rarely.
+                    self.web_trim.next_check = Some(now + Duration::from_secs(30));
+                }
+            }
+        } else {
+            self.web_trim.next_check = None;
+            self.web_trim_force = None;
+        }
+
         let mut next = self.next_occ_poll;
+        if let Some(t) = self.web_trim.next_check {
+            next = next.min(t);
+        }
+        if let Some(t) = self.web_trim_force {
+            next = next.min(t);
+        }
         if let Some(t) = pending_present {
             next = next.min(t);
         }

@@ -1,6 +1,6 @@
 [package]
 name = "litewall"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Ultra-lightweight native Windows 11 live wallpaper engine (D3D11 + Media Foundation)"
 license = "MIT"
@@ -25,6 +25,7 @@ path = "src/bin/litewall-ui.rs"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-decode"] }
+webview2-com = "0.38"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 
 [dependencies.windows]
@@ -46,12 +47,14 @@ features = [
   "Win32_System_Variant",
   "Win32_System_IO",
   "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
   "Win32_System_Pipes",
   "Win32_System_ProcessStatus",
   "Win32_System_RemoteDesktop",
   "Win32_System_Registry",
   "Win32_System_Threading",
   "Win32_System_Diagnostics_Debug",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Performance",
   "Win32_UI_Accessibility",
   "Win32_UI_Controls",

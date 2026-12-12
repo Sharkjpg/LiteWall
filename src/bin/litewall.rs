@@ -9,6 +9,7 @@ const USAGE: &str = "LiteWall - native live wallpaper engine
 USAGE:
   litewall set <monitor> <path|folder|workshop:ID> [--fit cover|contain|stretch]
   litewall clear <monitor>
+  litewall web [on|off]                        opt-in web wallpapers (WebView2); no arg = show
   litewall pause | resume | toggle
   litewall list                    monitors and their wallpapers
   litewall status [--json]         daemon state, memory, per-monitor playback
@@ -77,6 +78,14 @@ fn print_status(v: &Value, full: bool) {
             v["working_set_mb"].as_f64().unwrap_or(0.0), v["private_mb"].as_f64().unwrap_or(0.0),
             v["peak_working_set_mb"].as_f64().unwrap_or(0.0), v["decoders_active"], v["occlusion_avg_us"]
         );
+        if let Some(w) = v["web"].as_object() {
+            println!(
+                "web: {} process(es), memory {:.1} MB (Task Manager), commit {:.1} MB",
+                w["processes"],
+                w["private_working_set_mb"].as_f64().unwrap_or(0.0),
+                w["commit_mb"].as_f64().unwrap_or(0.0)
+            );
+        }
     }
     for m in v["monitors"].as_array().cloned().unwrap_or_default() {
         let size = &m["size"];
@@ -176,6 +185,31 @@ fn run(args: &[String]) -> Result<i32, String> {
                 Ok(0)
             }
         },
+        "web" => {
+            let on = match pos.get(1).map(|s| s.as_str()) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => {
+                    let cfg = litewall::config::Config::load();
+                    println!(
+                        "web wallpapers: {} (WebView2 runtime: {})",
+                        if cfg.web_wallpapers { "on" } else { "off" },
+                        litewall::web::runtime_version().unwrap_or_else(|| "not installed".into())
+                    );
+                    return Ok(0);
+                }
+            };
+            match litewall::ipc::request(&json!({"cmd": "web", "on": on})) {
+                Ok(v) => Ok(print_resp(&v)),
+                Err(_) => {
+                    let mut cfg = litewall::config::Config::load();
+                    cfg.web_wallpapers = on;
+                    cfg.save().map_err(|e| format!("save config: {e}"))?;
+                    println!("web wallpapers {}", if on { "on" } else { "off" });
+                    Ok(0)
+                }
+            }
+        }
         "start" => {
             start_daemon()?;
             println!("LiteWall daemon running");

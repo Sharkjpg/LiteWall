@@ -40,6 +40,7 @@ const TITLE: i32 = 112;
 const CLEAR: i32 = 113;
 const COMPAT: i32 = 114;
 const STATS: i32 = 115;
+const WEB: i32 = 116;
 const ROW: u32 = 22;
 const SS_RIGHT: u32 = 0x2;
 /// Grade of the selected entry, for colouring the compatibility line (UI thread only).
@@ -318,8 +319,18 @@ impl Window {
             452,
             56,
             232,
-            226,
+            196,
             SS_BITMAP | SS_CENTERIMAGE,
+        )?;
+        control(
+            WEB,
+            "BUTTON",
+            "Web wallpapers (opt-in)",
+            452,
+            258,
+            232,
+            26,
+            BS_AUTOCHECKBOX as u32,
         )?;
         label("Display", 452, 293, 230)?;
         combo(DISPLAY, 452, 316, 232)?;
@@ -366,6 +377,9 @@ impl Window {
             self.add(FIT, s)
         }
         self.select(FIT, 0);
+        if litewall::config::Config::load().web_wallpapers {
+            self.msg(WEB, BM_SETCHECK, 1, 0);
+        }
         for rate in RATES {
             self.add(
                 FPS,
@@ -388,6 +402,7 @@ enum Event {
     Library(Vec<library::Entry>),
     Bitmap(usize, isize),
     Reply(String, std::result::Result<Value, String>),
+    Web(bool, std::result::Result<(), String>),
 }
 #[derive(Clone)]
 struct Inbox {
@@ -637,8 +652,10 @@ impl App {
     fn event(&mut self, event: Event) {
         match event {
             Event::Library(entries) => {
+                let keep = (!self.entries.is_empty()).then(|| self.w.index(LIST));
                 self.entries = entries;
                 self.w.msg(LIST, WM_SETREDRAW, 0, 0);
+                self.w.msg(LIST, LB_RESETCONTENT, 0, 0);
                 for (i, e) in self.entries.iter().enumerate() {
                     self.w.add(LIST, &e.label);
                     self.w.msg(LIST, LB_SETITEMDATA, i, e.grade() as isize);
@@ -656,9 +673,25 @@ impl App {
                         "Add media to %APPDATA%\\LiteWall\\presets and reopen.",
                     );
                 } else {
-                    self.w.select(LIST, 0);
+                    self.w
+                        .select(LIST, keep.unwrap_or(0).min(self.entries.len() - 1));
                     self.change();
                 }
+            }
+            Event::Web(on, result) => {
+                let cfg = litewall::config::Config::load();
+                self.w.msg(WEB, BM_SETCHECK, cfg.web_wallpapers as usize, 0);
+                self.w.text(
+                    INFO,
+                    &match result {
+                        Ok(()) if on => format!(
+                            "Web wallpapers on. They run in Microsoft Edge WebView2, capped at {} MB of RAM.",
+                            cfg.web_memory_mb
+                        ),
+                        Ok(()) => "Web wallpapers off.".to_string(),
+                        Err(e) => e,
+                    },
+                );
             }
             Event::Bitmap(i, h) => self.bitmap(i, h),
             Event::Reply(cmd, result) => {
@@ -692,6 +725,26 @@ impl App {
                 if let Some(rate) = self.rates.get(w.index(FPS)) {
                     self.request(json!({"cmd":"scene_fps","fps_cap":rate}))
                 }
+            }
+            (WEB, 0) => {
+                let on = w.msg(WEB, BM_GETCHECK, 0, 0) == 1;
+                w.text(INFO, "Updating web wallpapers…");
+                let inbox = self.inbox.clone();
+                thread::spawn(move || {
+                    let result = match ipc::request(&json!({"cmd":"web","on":on})) {
+                        Ok(v) if v["ok"] == true => Ok(()),
+                        Ok(v) => Err(v["msg"].as_str().unwrap_or("Command failed").to_owned()),
+                        // Renderer offline: just record the choice.
+                        Err(_) => {
+                            let mut cfg = litewall::config::Config::load();
+                            cfg.web_wallpapers = on;
+                            cfg.save()
+                                .map_err(|e| format!("Couldn't save the setting: {e}"))
+                        }
+                    };
+                    inbox.post(Event::Web(on, result));
+                    inbox.post(Event::Library(library::scan()));
+                });
             }
             (PLAY, 0) => self.request(json!({"cmd":"toggle"})),
             (CLEAR, 0) => self.request(json!({"cmd":"clear","monitor":self.device()})),

@@ -64,6 +64,16 @@ pub struct Config {
     /// Per-output presentation caps by device name; absent or zero means native.
     #[serde(default)]
     pub monitor_fps: BTreeMap<String, u32>,
+    /// Opt-in: run `web` wallpapers in the WebView2 runtime.
+    #[serde(default)]
+    pub web_wallpapers: bool,
+    /// RAM budget (MB, Task Manager "Memory") for LiteWall plus its web engine processes.
+    #[serde(default = "default_web_mb")]
+    pub web_memory_mb: u32,
+}
+
+fn default_web_mb() -> u32 {
+    50
 }
 
 impl Default for Config {
@@ -77,6 +87,8 @@ impl Default for Config {
             occlusion_threshold: default_threshold(),
             fps_cap: 0,
             monitor_fps: BTreeMap::new(),
+            web_wallpapers: false,
+            web_memory_mb: default_web_mb(),
         }
     }
 }
