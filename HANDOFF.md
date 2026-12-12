@@ -2,6 +2,46 @@
 
 _Last updated: fidelity pass + v0.2.0 release._
 
+## Audit branch — Phase 1, baseline f2c6a8d (historical entries below are not acceptance tests)
+
+Windows 11 / RX 9070 XT: DISPLAY1 1920×1080@144, primary 2560×1440@210, DISPLAY3 1080×1920@144. `desktop.rs` asks Progman for WorkerW (observed ProgmanChild; classic sibling and Progman fallback). `daemon.rs` owns a surface per monitor, shares path-keyed content slots, polls occlusion and responds to events, sleeps on messages/high-resolution timer, trims after 5s paused. `gfx/mod.rs` uses D3D11, flip-discard and Present(0); `media/video.rs` negotiates DXGI NV12/P010, copies one subresource into a sampleable texture, then shades YUV. Snapshot readback is separate. `loader` → project/pkg + layered VFS → property resolution → scene → render/effects (translated HLSL, reflected globals, ping-pong and named targets); CPU particle simulation → particle_gpu. No live puppet or script runtime.
+
+Ranked gaps from source inspection (not measured WE deltas):
+1. Blocking: 3D, web playback, SceneScript, text, sound/FFT and puppet deformation absent. Preset defaults are not live WE overrides. No synchronized official-build reference captures. Previews and compilation cannot prove parity.
+2. High: composition variants collapsed, full-screen copies not isolated child buffers; hidden ancestors lost, only Z rotation, center/anchor handling incomplete. Verify order, UV insets, DPI, blend/color controls, HDR/bloom and LUT. Effects iterate authored order but use identity transforms, same current/previous pointer, constant parallax, no true depth/simulation or verified frame delta. Compiler diagnostics dropped on success. Blob-only shaders and unsupported passes remain gaps.
+3. High: clamped cross-monitor mouse, unused influence, synthetic shake, paths unverified, particle approximations/caps (trail sprites, generic materials, turbulence, children and control points); clone-specific mouse simulation suspect. Nonfinite number strings can contaminate transforms.
+4. Efficiency: GPU video copy; per-pass uniform map clones, allocations for constants and bindings, drawable list and changed path clones per frame; linear parent/particle searches. Shared clock not independent display caps; periodic polling, shader reuse, long-run COM lifetime and resume jitter require instrumentation.
+
+`cargo build --release --locked`, `cargo test --release --locked`: 68 passed, 5 ignored then all 5 passed explicitly. Reader.format dead-field warning. `cargo fmt --check` fails at baseline; Clippy warnings in target/audit/clippy.before. `litewall shaders`: 48/48 stock. Live parallax passed (9.37 mean channel difference; animated snapshot not proof). PowerShell occlusion test first aborted on expected startup stderr; retry handling narrowed to readiness probe. Pilot discarded: AMD counter is Video Codec 0, not VideoDecode; existing windows already covered side monitors. No Steam writes or changes to original branch.
+
+**Phase 1 smoke record:** `litewall smoke --all --settle 2 --out target/audit/base` (original checkout) 180 OK / 192, zero panics; 9 unsupported .mdl + no drawable layers 3358966387, 3449595825, 764162681. Logs in `target/audit/base.stderr` show Workshop compile failures despite successful frames: CRT 2116673772 X3003 duplicate lw_mod; caustics 2545066564 X3018 .zw; oscilloscope 2799421411 X4571 34 VS outputs vs 32 (twice); frame builder 3676150801 X3000 unexpected dot. Live occlusion retry passed both modes: no presents and 0.00% GPU while covered, 62/61 presents on resume (approx. one-second windows).
+
+### Phase 1 preliminary measurements (supersede before comparison) —
+
+Independent review found a small upward FPS bias: status calls straddled a shorter CPU sample window. Coverage/paused-state and daemon ownership checks also need tightening. Do not use these FPS values as acceptance criteria.
+
+Command: `powershell -NoProfile -File bench/audit.ps1 before 12`
+
+Raw `target/audit/before-4024/`. Machine CPU and process GPU %, AMD Video Codec 0 (not decode-exclusive), working set and dedicated VRAM MiB. Primary interval = reciprocal present throughput, **not** jitter/scanout. 4s warmup, 12 counter samples. 1440p60 H264 and Workshop 2683675669 Hyper Beast (18 effects, 16 particle systems, camera parallax) ignore coverage; multi uses actual governor, scene on 1 maximized over, video cloned on 2/3. DISPLAY3 also union-covered by existing windows; not a controlled single-cover run. No windows moved. Repeat with `after 12`; compare coverage first.
+
+|Case|CPU|3D|Codec|WS|VRAM|presents/s 1,2,3|primary ms|
+|---|---:|---:|---:|---:|---:|---|---:|
+| video | 0.385 | 1.266 | 11.940 | 17.232 | 178.141 | [0, 60.141, 0] | 16.63 |
+| paused | 0.005 | 0.000 | 0.038 | 3.483 | 120.641 | [0, 0, 0] | — |
+| scene | 0.149 | 7.242 | 0.000 | 8.663 | 193.894 | [0, 30.068, 0] | 33.26 |
+| multi | 0.332 | 1.619 | 12.080 | 16.895 | 258.148 | [0, 60.064, 0] | 16.65 |
+
+### Phase 1 corrected baseline — target/audit/before-32220
+
+Same command and units as above. CLI midpoint timing, sample validity, endpoint coverage, pause state and daemon ownership checks now enforced. Both occlusion cases passed live again (0 presents, 0.00% GPU; resumed 62/63). The two-covered layout is repeatable but the one-covered-only scenario and frame jitter are still outstanding.
+
+|Case|CPU|3D|Codec|WS|VRAM|presents/s 1,2,3|primary ms|
+|---|---:|---:|---:|---:|---:|---|---:|
+| video | 0.435 | 1.529 | 12.145 | 16.156 | 177.391 | [0, 60.016, 0] | 16.66 |
+| paused | 0.005 | 0.000 | 0.035 | 3.277 | 120.641 | [0, 0, 0] | — |
+| scene | 0.219 | 8.431 | 0.000 | 8.706 | 193.894 | [0, 30.098, 0] | 33.22 |
+| multi | 0.155 | 1.373 | 11.816 | 17.081 | 258.148 | [0, 59.993, 0] | 16.67 |
+
 ## Current stage
 **Stages 1–3 + Stage 4 step 11 (particles) DONE, plus a full fidelity pass. Pushed; release
 v0.2.0 (`LiteWall-v0.2.0-win64.zip`) on GitHub.** Next: step 12 WASAPI loopback audio FFT,
