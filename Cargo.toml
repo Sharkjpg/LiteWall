@@ -1,6 +1,6 @@
 [package]
 name = "litewall"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Ultra-lightweight native Windows 11 live wallpaper engine (D3D11 + Media Foundation)"
 license = "MIT"
