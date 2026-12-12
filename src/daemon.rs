@@ -68,6 +68,80 @@ struct Slot {
     trimmed: bool,
 }
 
+impl Slot {
+    fn trim_due(&self, now: Instant) -> bool {
+        !self.playing && self.paused_since.is_some_and(|t| now >= t + TRIM_AFTER)
+    }
+}
+
+// Retire the device only on the last pause. Charge retained frames even if
+// their owner is playing again and hasn't finished the decoder handoff yet.
+fn video_trim_plan(slots: &mut HashMap<String, Slot>, now: Instant) -> Option<(bool, usize)> {
+    if !slots.values().any(|s| !s.trimmed && s.trim_due(now)) {
+        return None;
+    }
+    let mut retire = true;
+    let mut budget = 96usize * 1024 * 1024;
+    for slot in slots.values_mut() {
+        retire &= slot.trim_due(now);
+        budget = budget.saturating_sub(slot.content.video()?.buffered_bytes());
+    }
+    Some((retire, budget))
+}
+
+#[test]
+#[ignore = "requires the bench H.264 file and D3D11 hardware decoder"]
+fn staggered_video_trim_reserves_existing_buffers() {
+    use crate::media::video::VideoPlayer;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+    {
+        let gfx = Gfx::new().unwrap();
+        let mgr = DeviceManager::new(&gfx).unwrap();
+        let mut slots = HashMap::new();
+        for key in ["early", "late"] {
+            let mut player =
+                VideoPlayer::open(&mgr, std::path::Path::new("bench/media/h264_1440p60.mp4"))
+                    .unwrap();
+            assert!(player.update(&gfx, Instant::now()).unwrap());
+            slots.insert(
+                key.to_string(),
+                Slot {
+                    content: Box::new(player),
+                    playing: true,
+                    paused_since: None,
+                    trimmed: false,
+                },
+            );
+        }
+        let now = Instant::now();
+        let pause = |slot: &mut Slot| {
+            slot.content.set_playing(false, now);
+            slot.playing = false;
+            slot.paused_since = Some(now);
+        };
+        pause(slots.get_mut("early").unwrap());
+        let due = now + TRIM_AFTER;
+        let limit = 96 * 1024 * 1024;
+        assert_eq!(video_trim_plan(&mut slots, due), Some((false, limit)));
+        let early = slots.get_mut("early").unwrap();
+        let size = 2560 * 1440 * 3 / 2;
+        let mut budget = size;
+        early
+            .content
+            .video()
+            .unwrap()
+            .buffer_resume(&gfx, &mut budget);
+        assert_eq!(budget, 0);
+        early.content.trim();
+        early.trimmed = true;
+        assert!(!early.content.ready());
+        pause(slots.get_mut("late").unwrap());
+        assert_eq!(video_trim_plan(&mut slots, due), Some((true, limit - size)));
+    }
+    unsafe { CoUninitialize() };
+}
+
 pub struct Options {
     pub tray: bool,
     /// Benchmark mode: never pause for covered monitors.
@@ -541,12 +615,23 @@ impl Daemon {
 
     // Prepare every replacement before releasing anything. Mixed scenes and
     // active clones still own device resources and must keep the current device.
-    fn park_video(&mut self) -> Result<(), String> {
+    fn park_video(&mut self, now: Instant, retire: bool, mut budget: usize) -> Result<(), String> {
         self.parent.as_ref().ok_or("no wallpaper parent")?;
         let mut stills = Vec::new();
         for i in 0..self.surfaces.len() {
             if self.surfaces[i].output.is_none() {
                 continue;
+            }
+            let slot = self.surfaces[i]
+                .key
+                .as_ref()
+                .and_then(|k| self.slots.get(k))
+                .ok_or("output without video")?;
+            if !slot.trim_due(now) {
+                continue;
+            }
+            if !slot.content.ready() {
+                return Err("cannot freeze an unready output".into());
             }
             let (_, _, pixels) = self.capture(i)?;
             stills.push((
@@ -558,20 +643,30 @@ impl Daemon {
                 )?,
             ));
         }
-        let (gfx, mgr) = Self::graphics()?;
+        let replacement = retire.then(Self::graphics).transpose()?;
         for (i, still) in stills {
             self.surfaces[i].still = Some(still);
             self.surfaces[i].output = None;
         }
         for s in self.slots.values_mut() {
-            s.content.trim();
-            s.content.video().unwrap().rebind(&mgr);
-            s.trimmed = true;
+            if !s.trimmed && s.trim_due(now) {
+                s.content
+                    .video()
+                    .unwrap()
+                    .buffer_resume(&self.gfx, &mut budget);
+                s.content.trim();
+                s.trimmed = true;
+            }
+            if let Some((_, mgr)) = &replacement {
+                s.content.video().unwrap().rebind(mgr);
+            }
         }
         self.gfx.trim();
-        self.mgr = mgr;
-        self.gfx = gfx;
-        crate::info!("parked video; retired decoder device");
+        if let Some((gfx, mgr)) = replacement {
+            self.mgr = mgr;
+            self.gfx = gfx;
+            crate::info!("parked video; retired decoder device");
+        }
         Ok(())
     }
     fn capture(&mut self, i: usize) -> Result<(u32, u32, Vec<u8>), String> {
@@ -601,7 +696,14 @@ impl Daemon {
         self.gfx.readback_rgba(&tex)
     }
     fn snapshot(&mut self, i: usize, out: &str) -> Result<String, String> {
-        let (w, h, px) = self.capture(i)?;
+        let (w, h, px) = match self.surfaces[i]
+            .still
+            .as_ref()
+            .and_then(desktop::Still::pixels)
+        {
+            Some(image) => image,
+            None => self.capture(i)?,
+        };
         image::save_buffer(out, &px, w, h, image::ExtendedColorType::Rgba8)
             .map_err(|e| format!("save {out}: {e}"))?;
         Ok(format!("wrote {out} ({w}x{h})"))
@@ -902,24 +1004,8 @@ impl Daemon {
         }
 
         // Release decoders of content that has been paused for a while.
-        if self.slots.values().any(|s| !s.trimmed)
-            && self.slots.values_mut().all(|s| {
-                !s.playing
-                    && s.paused_since.is_some_and(|t| now >= t + TRIM_AFTER)
-                    && s.content.video().is_some()
-            })
-            && self
-                .surfaces
-                .iter()
-                .filter(|s| s.output.is_some())
-                .all(|s| {
-                    s.key
-                        .as_ref()
-                        .and_then(|k| self.slots.get(k))
-                        .is_some_and(|slot| slot.content.ready())
-                })
-        {
-            if let Err(e) = self.park_video() {
+        if let Some((retire, budget)) = video_trim_plan(&mut self.slots, now) {
+            if let Err(e) = self.park_video(now, retire, budget) {
                 crate::warn!("retaining device: {e}");
             }
         }

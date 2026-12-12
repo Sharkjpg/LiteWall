@@ -98,35 +98,66 @@ pub fn find_parent() -> Result<DesktopParent, String> {
 
 // A flip-model HWND cannot reliably mix DXGI and GDI. Paint a separate sibling
 // until the first successful Present on the new device. All access is on the UI thread.
-thread_local! {
-    static STILLS: std::cell::RefCell<std::collections::HashMap<isize, (i32,i32,Vec<u8>)>> = Default::default();
+struct Bitmap {
+    width: i32,
+    height: i32,
+    bytes: Vec<u8>,
+    painted: bool,
 }
-pub struct Still(HWND);
+thread_local! {
+    static STILLS: std::cell::RefCell<std::collections::HashMap<isize, Bitmap>> = Default::default();
+}
+pub struct Still {
+    hwnd: HWND,
+}
 impl Still {
     pub fn new(parent: &DesktopParent, rect: Rect, mut rgba: Vec<u8>) -> Result<Self, String> {
         let (w, h) = (rect.width(), rect.height());
         if w <= 0 || h <= 0 || rgba.len() != w as usize * h as usize * 4 {
             return Err("invalid still extent".into());
         }
-        for p in rgba.chunks_exact_mut(4) {
+        for p in rgba.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
         }
         let hwnd = create_surface(parent, rect)?;
-        STILLS.with(|s| s.borrow_mut().insert(hwnd.0 as isize, (w, h, rgba)));
-        let still = Self(hwnd);
+        STILLS.with(|s| {
+            s.borrow_mut().insert(
+                hwnd.0 as isize,
+                Bitmap {
+                    width: w,
+                    height: h,
+                    bytes: rgba,
+                    painted: false,
+                },
+            )
+        });
+        let still = Self { hwnd };
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
-            if !UpdateWindow(hwnd).as_bool() {
+            if !UpdateWindow(hwnd).as_bool()
+                || !STILLS.with(|s| s.borrow()[&(hwnd.0 as isize)].painted)
+            {
                 return Err("paint paused wallpaper".into());
             }
         }
         Ok(still)
     }
+    pub fn pixels(&self) -> Option<(u32, u32, Vec<u8>)> {
+        STILLS.with(|s| {
+            let all = s.borrow();
+            let image = all.get(&(self.hwnd.0 as isize))?;
+            let mut rgba = image.bytes.clone();
+            for p in rgba.as_chunks_mut::<4>().0 {
+                p.swap(0, 2);
+            }
+            Some((image.width as u32, image.height as u32, rgba))
+        })
+    }
 }
 impl Drop for Still {
     fn drop(&mut self) {
-        STILLS.with(|s| s.borrow_mut().remove(&(self.0 .0 as isize)));
-        destroy_surface(self.0);
+        STILLS.with(|s| s.borrow_mut().remove(&(self.hwnd.0 as isize)));
+        destroy_surface(self.hwnd);
     }
 }
 unsafe extern "system" fn surface_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -136,8 +167,14 @@ unsafe extern "system" fn surface_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(h, &mut ps);
             let painted = STILLS.with(|stills| {
-                let stills = stills.borrow();
-                let Some((width, height, bytes)) = stills.get(&(h.0 as isize)) else {
+                let mut stills = stills.borrow_mut();
+                let Some(Bitmap {
+                    width,
+                    height,
+                    bytes,
+                    painted,
+                }) = stills.get_mut(&(h.0 as isize))
+                else {
                     return false;
                 };
                 let mut info = BITMAPINFO::default();
@@ -146,7 +183,7 @@ unsafe extern "system" fn surface_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 info.bmiHeader.biHeight = -*height;
                 info.bmiHeader.biPlanes = 1;
                 info.bmiHeader.biBitCount = 32;
-                SetDIBitsToDevice(
+                *painted = SetDIBitsToDevice(
                     dc,
                     0,
                     0,
@@ -159,7 +196,7 @@ unsafe extern "system" fn surface_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     bytes.as_ptr().cast(),
                     &info,
                     DIB_RGB_COLORS,
-                );
+                ) > 0;
                 true
             });
             let _ = EndPaint(h, &ps);

@@ -71,7 +71,16 @@ struct Reader {
     frame_dur: i64,
 }
 
+struct BridgeFrame {
+    disp: i64,
+    bytes: Vec<u8>,
+    w: u32,
+    h: u32,
+}
+
 pub struct VideoPlayer {
+    bridge: std::collections::VecDeque<BridgeFrame>,
+    bridging: bool,
     path: PathBuf,
     mgr: IMFDXGIDeviceManager,
     reader: Option<Reader>,
@@ -149,6 +158,8 @@ impl VideoPlayer {
             return Err(format!("video not found: {}", path.display()));
         }
         let mut v = VideoPlayer {
+            bridge: Default::default(),
+            bridging: false,
             path: path.to_path_buf(),
             mgr: mgr.mgr.clone(),
             reader: None,
@@ -178,6 +189,163 @@ impl VideoPlayer {
         Ok(v)
     }
 
+    pub(crate) fn buffered_bytes(&self) -> usize {
+        self.bridge.iter().map(|frame| frame.bytes.len()).sum()
+    }
+
+    // Copy only at deep pause. No CPU decode or readback during steady playback.
+    // A short run of actual upcoming samples covers the keyframe walk on resume.
+    pub(crate) fn buffer_resume(&mut self, gfx: &Gfx, budget: &mut usize) {
+        if self.seeking.is_some() || !self.bridge.is_empty() || self.reader.is_none() {
+            return;
+        }
+        let Some((tex, ..)) = &self.tex else {
+            return;
+        };
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { tex.GetDesc(&mut desc) };
+        if desc.Format != DXGI_FORMAT_NV12 {
+            return;
+        }
+        let (w, h) = (desc.Width, desc.Height);
+        let size = w as usize * h as usize * 3 / 2;
+        let staging_desc = D3D11_TEXTURE2D_DESC {
+            ArraySize: 1,
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+            ..desc
+        };
+        let mut staging = None;
+        if unsafe {
+            gfx.device
+                .CreateTexture2D(&staging_desc, None, Some(&mut staging))
+        }
+        .is_err()
+        {
+            return;
+        }
+        let Some(staging) = staging else {
+            return;
+        };
+        let end = Instant::now() + Duration::from_millis(160);
+        while size <= *budget && self.bridge.len() < 24 && Instant::now() < end {
+            let Some(p) = self.pending.take().or_else(|| self.read_next().ok()) else {
+                break;
+            };
+            if p.disp <= self.last_shown || p.disp - self.last_shown > 3_000_000 {
+                break;
+            }
+            let Ok(buf) =
+                (unsafe { p.sample.GetBufferByIndex(0) }).and_then(|b| b.cast::<IMFDXGIBuffer>())
+            else {
+                break;
+            };
+            let mut bytes = Vec::with_capacity(size);
+            unsafe {
+                let mut raw = std::ptr::null_mut();
+                if buf.GetResource(&ID3D11Texture2D::IID, &mut raw).is_err() {
+                    break;
+                }
+                let src = ID3D11Texture2D::from_raw(raw);
+                let Ok(slice) = buf.GetSubresourceIndex() else {
+                    break;
+                };
+                let mut actual = D3D11_TEXTURE2D_DESC::default();
+                src.GetDesc(&mut actual);
+                if (actual.Width, actual.Height, actual.Format, actual.MipLevels)
+                    != (w, h, desc.Format, 1)
+                    || slice >= actual.ArraySize
+                {
+                    break;
+                }
+                gfx.ctx
+                    .CopySubresourceRegion(&staging, 0, 0, 0, 0, &src, slice, None);
+                let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+                if gfx
+                    .ctx
+                    .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))
+                    .is_err()
+                {
+                    break;
+                }
+                // NV12: height luma rows followed by height/2 interleaved UV rows at the same pitch.
+                for row in 0..h as usize * 3 / 2 {
+                    let ptr = map.pData.cast::<u8>().add(row * map.RowPitch as usize);
+                    bytes.extend_from_slice(std::slice::from_raw_parts(ptr, w as usize));
+                }
+                gfx.ctx.Unmap(&staging, 0);
+            }
+            self.bridge.push_back(BridgeFrame {
+                disp: p.disp,
+                bytes,
+                w,
+                h,
+            });
+            *budget -= size;
+        }
+        crate::info!(
+            "resume buffer: {} frames, {} bytes",
+            self.bridge.len(),
+            self.bridge.len() * size
+        );
+    }
+    fn show_buffered(&mut self, gfx: &Gfx, now: Instant) -> Result<bool, String> {
+        let due = hns(self.clock.elapsed(now));
+        let mut selected = None;
+        while let Some(frame) = self.bridge.front() {
+            if frame.disp <= self.last_shown {
+                self.bridge.pop_front();
+                continue;
+            }
+            if self.bridging && frame.disp > due {
+                break;
+            }
+            selected = self.bridge.pop_front();
+            if !self.bridging {
+                break;
+            }
+        }
+        let Some(frame) = selected else {
+            return Ok(false);
+        };
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: frame.w,
+            Height: frame.h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_NV12,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            ..Default::default()
+        };
+        let data = D3D11_SUBRESOURCE_DATA {
+            pSysMem: frame.bytes.as_ptr().cast(),
+            SysMemPitch: frame.w,
+            SysMemSlicePitch: 0,
+        };
+        let mut tex = None;
+        unsafe {
+            gfx.device
+                .CreateTexture2D(&desc, Some(&data), Some(&mut tex))
+        }
+        .map_err(|e| e.to_string())?;
+        let tex = tex.ok_or("missing buffered frame")?;
+        let y = gfx.srv(&tex, DXGI_FORMAT_R8_UNORM)?;
+        let uv = gfx.srv(&tex, DXGI_FORMAT_R8G8_UNORM)?;
+        self.tex = Some((tex, y, uv, frame.w, frame.h));
+        if !self.bridging {
+            self.clock.set(now, dur(frame.disp));
+            self.bridging = true;
+        }
+        self.last_shown = frame.disp;
+        self.frames_shown += 1;
+        Ok(true)
+    }
     pub(crate) fn rebind(&mut self, mgr: &DeviceManager) {
         debug_assert!(self.reader.is_none() && self.tex.is_none());
         self.mgr = mgr.mgr.clone();
@@ -544,7 +712,9 @@ impl Content for VideoPlayer {
             },
             self.frames_shown,
             self.frames_dropped,
-            if self.reader.is_none() {
+            if self.bridging {
+                ", buffered NV12"
+            } else if self.reader.is_none() {
                 ", decoder released"
             } else {
                 match &self.reader {
@@ -564,6 +734,18 @@ impl Content for VideoPlayer {
             return Ok(false);
         }
         let mut now = now;
+        // Only the first buffered Present bypasses decoder work. Later ticks
+        // must advance preroll even when every tick has a due bridge frame.
+        let first = !self.bridging;
+        let buffered = match self.show_buffered(gfx, now) {
+            Ok(true) if first => return Ok(true),
+            Ok(shown) => shown,
+            Err(e) => {
+                crate::warn!("resume buffer unavailable: {e}");
+                self.bridge.clear();
+                false
+            }
+        };
         if self.reader.is_none() {
             // SourceReader seeks to a random access point, not necessarily the requested
             // frame. Never present preroll. Keep the monotonic timeline over loop wraps.
@@ -595,15 +777,21 @@ impl Content for VideoPlayer {
                         return Err(e);
                     }
                 };
-                if pending.disp >= self.last_shown {
+                if pending.disp > self.last_shown
+                    || (!self.bridging && pending.disp == self.last_shown)
+                {
                     self.pending = Some(pending);
                     self.seeking = None;
                     now = Instant::now();
-                    self.resync = true;
+                    self.resync = !self.bridging
+                        || hns(self.clock.elapsed(now)) - self.pending.as_ref().unwrap().disp
+                            > self.last_dur;
+                    self.bridge.clear();
+                    self.bridging = false;
                     break;
                 }
                 if Instant::now() >= batch {
-                    return Ok(false);
+                    return Ok(buffered);
                 }
             }
         }
@@ -646,7 +834,7 @@ impl Content for VideoPlayer {
             self.show(gfx, p)?;
             changed = true;
         }
-        Ok(changed)
+        Ok(changed || buffered)
     }
 
     fn next_deadline(&self) -> Option<Instant> {
@@ -705,7 +893,8 @@ impl Content for VideoPlayer {
         self.tex.is_some()
     }
     fn trim(&mut self) {
-        if !self.playing && self.reader.is_some() {
+        if !self.playing && (self.reader.is_some() || self.tex.is_some()) {
+            self.bridging = false;
             // Drop the decoder + its surface pool; recreated (and seeked) on resume.
             self.pending = None;
             self.tex = None;
@@ -816,6 +1005,56 @@ fn nv12_direct_matches_copy_and_trims() {
             assert!(gfx.readback_rgba(&target).unwrap().2 == reference);
         }
         assert!(slices.len() > 1);
+        // Compare a buffered resume frame with *the identical* DXVA sample.
+        let next = player.read_next().unwrap();
+        let timestamp = next.disp;
+        let oracle = Pending {
+            sample: next.sample.clone(),
+            disp: timestamp,
+        };
+        player.pending = Some(next);
+        let mut budget = 4 * 2560 * 1440 * 3 / 2;
+        player.set_playing(false, Instant::now());
+        player.buffer_resume(&gfx, &mut budget);
+        assert_eq!(budget, 0);
+        assert_eq!(player.bridge.len(), 4);
+        let last_buffered = player.bridge.back().unwrap().disp;
+        let paused_at = player.last_shown;
+        player.show(&gfx, oracle).unwrap();
+        player.last_shown = paused_at;
+        gfx.begin(&rtv, 256, 144, [0.0; 4]);
+        player.draw(&gfx, &draw);
+        let expected = gfx.readback_rgba(&target).unwrap().2;
+        player.trim();
+        player.set_playing(true, Instant::now());
+        assert!(player.update(&gfx, Instant::now()).unwrap());
+        assert_eq!(player.last_shown, timestamp);
+        gfx.begin(&rtv, 256, 144, [0.0; 4]);
+        player.draw(&gfx, &draw);
+        assert!(
+            gfx.readback_rgba(&target).unwrap().2 == expected,
+            "resume buffer changed pixel values"
+        );
+        assert!(player.reader.is_none());
+        // A slow second tick must skip overdue frames AND start preroll.
+        let late = Instant::now() + Duration::from_millis(100);
+        assert!(player.update(&gfx, late).unwrap());
+        assert!(player.reader.is_some(), "due frames starved decoder reopen");
+        assert!(player.last_shown >= last_buffered);
+        assert!(player.bridge.is_empty());
+        for _ in 0..100 {
+            let previous = player.last_shown;
+            if player
+                .update(&gfx, late + Duration::from_millis(50))
+                .unwrap()
+            {
+                assert!(player.last_shown > previous);
+            }
+            if !player.bridging {
+                break;
+            }
+        }
+        assert!(!player.bridging && player.seeking.is_none());
         player.set_playing(false, Instant::now());
         player.trim();
         assert!(
