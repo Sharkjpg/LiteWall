@@ -101,12 +101,16 @@ pub fn compile(src: &str, name: &str, entry: &str, target: &str) -> Result<Vec<u
     let blob_bytes = |b: &ID3DBlob| unsafe {
         std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()).to_vec()
     };
+    let msg = errs.map(|b| String::from_utf8_lossy(&blob_bytes(&b)).into_owned()).unwrap_or_default();
+    let msg = msg.trim_end_matches(['\0', '\r', '\n']);
     match r {
-        Ok(()) => Ok(blob_bytes(code.as_ref().unwrap())),
-        Err(e) => {
-            let msg = errs.map(|b| String::from_utf8_lossy(&blob_bytes(&b)).into_owned()).unwrap_or_default();
-            Err(format!("compile {name}:{entry} failed: {e} {msg}"))
+        Ok(()) => {
+            if !msg.is_empty() {
+                crate::warn!("compile {name}:{entry}: {msg}");
+            }
+            Ok(blob_bytes(code.as_ref().unwrap()))
         }
+        Err(e) => Err(format!("compile {name}:{entry} failed: {e} {msg}")),
     }
 }
 

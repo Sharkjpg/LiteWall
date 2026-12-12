@@ -601,14 +601,16 @@ fn compile_hlsl(src: &str, name: &str, entry: &str, target: &str) -> Result<Vec<
         )
     };
     let bytes = |b: &ID3DBlob| unsafe { std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()).to_vec() };
+    let msg = errs.map(|b| String::from_utf8_lossy(&bytes(&b)).into_owned()).unwrap_or_default();
+    let msg = msg.trim_end_matches(['\0', '\r', '\n']);
     match r {
-        Ok(()) => Ok(bytes(code.as_ref().unwrap())),
-        Err(_) => {
-            let msg = errs.map(|b| String::from_utf8_lossy(&bytes(&b)).into_owned()).unwrap_or_default();
-            // First error line is enough for logs.
-            let first = msg.lines().find(|l| l.contains("error")).unwrap_or(msg.lines().next().unwrap_or("")).to_string();
-            Err(format!("{name}: {first}"))
+        Ok(()) => {
+            if !msg.is_empty() {
+                crate::warn!("compile {name}:{entry}: {msg}");
+            }
+            Ok(bytes(code.as_ref().unwrap()))
         }
+        Err(e) => Err(format!("compile {name}:{entry} failed: {e} {msg}")),
     }
 }
 
@@ -809,6 +811,15 @@ mod tests {
         assert_eq!(out.matches('B').count(), 1);
         assert!(out.contains('A') && out.contains("MAIN"));
         assert!(inline_includes("#include \"zzz.h\"", &lookup, 0, &mut BTreeSet::new()).is_err());
+    }
+
+    #[test]
+    fn compile_reports_all_diagnostics() {
+        let error = compile_hlsl(
+            "float4 main() : SV_Target { float x = float2(1,2); return missing_variable; }",
+            "diagnostics", "main", "ps_5_0",
+        ).unwrap_err();
+        assert!(error.contains("warning") && error.contains("missing_variable"), "{error}");
     }
 
     #[test]
