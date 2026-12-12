@@ -235,8 +235,8 @@ pub fn texture_path(name: &str) -> String {
 /// the scene size when the cursor is at a monitor edge.
 pub fn parallax_from(c: (f32, f32), rect: [i32; 4], amount: f32, w: f32, h: f32) -> (f32, f32) {
     let [l, tp, r, b] = rect;
-    let u = ((c.0 - l as f32) / (r - l).max(1) as f32).clamp(0.0, 1.0) - 0.5;
-    let v = ((c.1 - tp as f32) / (b - tp).max(1) as f32).clamp(0.0, 1.0) - 0.5;
+    let u = (c.0 - l as f32) / (r - l).max(1) as f32 - 0.5;
+    let v = (c.1 - tp as f32) / (b - tp).max(1) as f32 - 0.5;
     let a = amount * 0.1;
     (-u * a * w, v * a * h)
 }
@@ -251,8 +251,10 @@ mod tests {
         let (x, y) = parallax_from((2560.0, 0.0), r, 1.0, 1920.0, 1080.0);
         // cursor top-right → layers shift left and down (against the cursor; scene y is up)
         assert!((x + 96.0).abs() < 1e-3 && (y + 54.0).abs() < 1e-3, "{x},{y}");
-        // Cursor on another monitor clamps to the edge.
-        assert_eq!(parallax_from((-500.0, 720.0), r, 0.5, 1000.0, 1000.0), (25.0, 0.0));
+        // Half a monitor outside the left edge must not saturate there.
+        assert_eq!(parallax_from((-1280.0, 720.0), r, 0.5, 1000.0, 1000.0), (50.0, 0.0));
+        let portrait = [2560, -960, 3640, 960];
+        assert_eq!(parallax_from((3100.0, 1920.0), portrait, 1.0, 100.0, 100.0), (0.0, 10.0));
     }
 }
 
