@@ -30,6 +30,10 @@ pub trait Content {
     /// Called after content has been paused for a while: drop heavyweight resources
     /// (decoders) that can be recreated on resume.
     fn trim(&mut self) {}
+    /// Keep the previous composed frame visible until a resumed source has pixels.
+    fn ready(&self) -> bool {
+        true
+    }
     /// Seconds of content time for shader animation.
     fn time(&self, _now: Instant) -> f32 {
         0.0

@@ -61,7 +61,8 @@ def run(mode, profile):
             latency=(time.perf_counter()-t)*1000
             if mode != 'baseline':
                 assert 'decoder released' in b['content']
-                assert primary()['position_ms'] >= b['position_ms'] - 20, 'rewound at resume'
+                delta=primary()['position_ms']-b['position_ms']
+                assert -20 <= delta <= 150, f'resume delta {delta}ms'
             row=dict(active=active,paused=paused,resume_ms=latency,content=b['content'])
             print(row,flush=True);rows.append(row)
             (work/'result.json').write_text(json.dumps(rows))

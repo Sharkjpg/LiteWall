@@ -845,7 +845,7 @@ impl Daemon {
                     .key
                     .as_ref()
                     .and_then(|k| self.slots.get(k))
-                    .is_some_and(|slot| slot.playing)
+                    .is_some_and(|slot| slot.playing && slot.content.ready())
             {
                 if let Some(deadline) = self.surfaces[i].next_present.filter(|t| *t > horizon) {
                     pending_present = Some(pending_present.map_or(deadline, |p| p.min(deadline)));

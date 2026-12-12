@@ -89,6 +89,8 @@ pub struct VideoPlayer {
     yuv: [[f32; 4]; 3],
     pending: Option<Pending>,
     clock: Clock,
+    copy_format: Option<DXGI_FORMAT>,
+    seeking: Option<Instant>,
     resync: bool,
     loop_offset: i64,
     last_ts: i64,
@@ -157,6 +159,8 @@ impl VideoPlayer {
             yuv: yuv_matrix(709, false),
             pending: None,
             clock: Clock::new(Instant::now()),
+            copy_format: None,
+            seeking: None,
             resync: true,
             loop_offset: 0,
             last_ts: 0,
@@ -398,6 +402,14 @@ impl VideoPlayer {
     }
 
     fn show(&mut self, gfx: &Gfx, p: Pending) -> Result<(), String> {
+        self.show_with_access(gfx, p, true)
+    }
+    fn show_with_access(
+        &mut self,
+        gfx: &Gfx,
+        p: Pending,
+        allow_direct: bool,
+    ) -> Result<(), String> {
         unsafe {
             let buf = p
                 .sample
@@ -431,30 +443,75 @@ impl VideoPlayer {
             if d.MipLevels != 1 || sub >= d.ArraySize {
                 return Err("invalid decoder subresource".into());
             }
-            if d.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 == 0 {
-                return Err(format!(
-                    "decoder did not grant shader access (flags {:#x})",
-                    d.BindFlags
-                ));
+            let (yf, cf) = match d.Format {
+                DXGI_FORMAT_NV12 => (DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM),
+                DXGI_FORMAT_P010 => (DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM),
+                f => return Err(format!("unsupported decoder format {f:?}")),
+            };
+            let same = self.tex.as_ref().is_some_and(|(old, ..)| *old == src);
+            let idx = sub as usize;
+            let cached = (same && allow_direct)
+                .then(|| self.planes.get(idx).cloned().flatten())
+                .flatten();
+            let views = cached.map(Ok).unwrap_or_else(|| {
+                if !allow_direct || d.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 == 0 {
+                    return Err("no shader access".to_string());
+                }
+                Ok((
+                    gfx.video_plane(&src, yf, d.ArraySize, sub)?,
+                    gfx.video_plane(&src, cf, d.ArraySize, sub)?,
+                ))
+            });
+            match views {
+                Ok((y, uv)) => {
+                    if !same {
+                        self.planes = vec![None; d.ArraySize as usize];
+                    }
+                    if self.planes[idx].is_none() {
+                        self.planes[idx] = Some((y.clone(), uv.clone()));
+                    }
+                    self.tex = Some((src, y, uv, d.Width, d.Height));
+                    self.slice = (d.ArraySize > 1).then_some(sub);
+                    self.displayed = Some(p.sample);
+                    self.copy_format = None;
+                }
+                Err(reason) => {
+                    // Hardware-only fallback. Commit replacement only after both SRVs exist.
+                    if self.copy_format != Some(d.Format)
+                        || self
+                            .tex
+                            .as_ref()
+                            .is_none_or(|(_, _, _, w, h)| (*w, *h) != (d.Width, d.Height))
+                    {
+                        crate::warn!("decoder plane unavailable ({reason}); using GPU copy");
+                        d.ArraySize = 1;
+                        d.MiscFlags = 0;
+                        d.BindFlags = D3D11_BIND_SHADER_RESOURCE.0 as u32;
+                        let mut dst = None;
+                        gfx.device
+                            .CreateTexture2D(&d, None, Some(&mut dst))
+                            .map_err(|e| format!("copy texture: {e}"))?;
+                        let dst = dst.ok_or("missing copy texture")?;
+                        let y = gfx.srv(&dst, yf)?;
+                        let uv = gfx.srv(&dst, cf)?;
+                        self.tex = Some((dst, y, uv, d.Width, d.Height));
+                        self.copy_format = Some(d.Format);
+                        self.planes.clear();
+                        self.slice = None;
+                        self.displayed = None;
+                    }
+                    gfx.ctx.CopySubresourceRegion(
+                        &self.tex.as_ref().unwrap().0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        &src,
+                        sub,
+                        None,
+                    );
+                }
             }
-            if self.tex.as_ref().is_none_or(|(old, ..)| *old != src) {
-                self.planes.clear();
-                self.planes.resize_with(d.ArraySize as usize, || None);
-            }
-            if self.planes[sub as usize].is_none() {
-                let (yf, cf) = match d.Format {
-                    DXGI_FORMAT_NV12 => (DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM),
-                    DXGI_FORMAT_P010 => (DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM),
-                    f => return Err(format!("unsupported decoder format {f:?}")),
-                };
-                let y = gfx.video_plane(&src, yf, d.ArraySize, sub)?;
-                let uv = gfx.video_plane(&src, cf, d.ArraySize, sub)?;
-                self.planes[sub as usize] = Some((y, uv));
-            }
-            let (y, uv) = self.planes[sub as usize].as_ref().unwrap();
-            self.tex = Some((src, y.clone(), uv.clone(), d.Width, d.Height));
-            self.slice = (d.ArraySize > 1).then_some(sub);
-            self.displayed = Some(p.sample);
         }
         self.last_shown = p.disp;
         self.frames_shown += 1;
@@ -487,6 +544,7 @@ impl Content for VideoPlayer {
                 ", decoder released"
             } else {
                 match &self.reader {
+                    _ if self.copy_format.is_some() => ", GPU copy",
                     Some(r) if self.displayed.is_some() && r.format == DXGI_FORMAT_NV12 => {
                         ", direct NV12"
                     }
@@ -513,18 +571,37 @@ impl Content for VideoPlayer {
             self.loop_offset = self.last_shown - pos;
             self.last_ts = 0;
             self.open_reader(pos)?;
-            let mut pending = self.read_next()?;
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while pending.disp < self.last_shown {
-                if Instant::now() >= deadline {
-                    return Err("video seek preroll timed out".into());
+            self.seeking = Some(Instant::now() + Duration::from_secs(5));
+        }
+        if let Some(deadline) = self.seeking {
+            // Yield to IPC and other displays between small batches. A synchronous
+            // ReadSample itself may still block. Never publish an earlier keyframe.
+            let batch = Instant::now() + Duration::from_millis(3);
+            loop {
+                let result = if Instant::now() >= deadline {
+                    Err("video seek preroll timed out".into())
+                } else {
+                    self.read_next()
+                };
+                let pending = match result {
+                    Ok(p) => p,
+                    Err(e) => {
+                        self.reader = None;
+                        self.seeking = None;
+                        return Err(e);
+                    }
+                };
+                if pending.disp >= self.last_shown {
+                    self.pending = Some(pending);
+                    self.seeking = None;
+                    now = Instant::now();
+                    self.resync = true;
+                    break;
                 }
-                drop(pending);
-                pending = self.read_next()?;
+                if Instant::now() >= batch {
+                    return Ok(false);
+                }
             }
-            self.pending = Some(pending);
-            now = Instant::now();
-            self.resync = true;
         }
         let mut changed = false;
         for _ in 0..240 {
@@ -617,11 +694,16 @@ impl Content for VideoPlayer {
         }
     }
 
+    fn ready(&self) -> bool {
+        self.tex.is_some()
+    }
     fn trim(&mut self) {
         if !self.playing && self.reader.is_some() {
             // Drop the decoder + its surface pool; recreated (and seeked) on resume.
             self.pending = None;
             self.tex = None;
+            self.copy_format = None;
+            self.seeking = None;
             self.displayed = None;
             self.slice = None;
             self.planes.clear();
@@ -677,7 +759,12 @@ fn nv12_direct_matches_copy_and_trims() {
                 unsafe { p.sample.GetBufferByIndex(0).unwrap().cast().unwrap() };
             let sub = unsafe { dx.GetSubresourceIndex().unwrap() };
             slices.insert(sub);
+            let copy_sample = Pending {
+                sample: p.sample.clone(),
+                disp: p.disp,
+            };
             player.show(&gfx, p).unwrap();
+            assert!(player.displayed.is_some());
             gfx.begin(&rtv, 256, 144, [0.0; 4]);
             player.draw(&gfx, &draw);
             let direct = gfx.readback_rgba(&target).unwrap().2;
@@ -715,6 +802,11 @@ fn nv12_direct_matches_copy_and_trims() {
             let reference = gfx.readback_rgba(&target).unwrap().2;
             assert!(reference == direct, "decoder slice {sub} differs");
             assert!(reference.chunks_exact(4).any(|p| p[0] > 64));
+            player.show_with_access(&gfx, copy_sample, false).unwrap();
+            assert!(player.describe().contains("GPU copy"));
+            gfx.begin(&rtv, 256, 144, [0.0; 4]);
+            player.draw(&gfx, &draw);
+            assert!(gfx.readback_rgba(&target).unwrap().2 == reference);
         }
         assert!(slices.len() > 1);
         player.set_playing(false, Instant::now());

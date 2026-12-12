@@ -1,5 +1,24 @@
 # LiteWall — HANDOFF
 
+## VRAM branch — Phase 4: release verification and review corrections
+Base 238c385 vs reviewed build (6fa1d26 plus this commit). No merge or push. Unchanged `powershell.exe -NoProfile -File bench/audit.ps1 LABEL 12`, three independent runs each, averaged per run. Raw in target/audit/{base1-27344,base2-36884,base3-9760,final1-21340,final2-30016,final3-24628}. Primary frame interval is 1000/presents per second, not scanout percentiles. Multi: side panels covered Maximized/Union, only primary presenting. Not a three-active-output load. CPU noisy; no significance claims.
+
+| Case | CPU % | GPU 3D % | Codec 0 % | WS MiB | dedicated MiB | primary ms |
+|---|---:|---:|---:|---:|---:|---:|
+| video | 0.2054 → 0.1175 | 1.5071 → 0.9228 | 12.0213 → 12.2130 | 16.0700 → 16.3583 | 177.8906 → 172.3906 | 16.6606 → 16.6694 |
+| paused | 0.0160 → 0.0054 | 0.0000 → 0.0000 | 0.0333 → 0.0000 | 3.4149 → 4.2075 | 120.6406 → 114.8906 | — |
+| scene | 0.1641 → 0.1144 | 8.5698 → 7.9814 | 0.0000 → 0.0000 | 8.6148 → 8.4541 | 193.8945 → 193.3867 | 33.3500 → 33.3597 |
+| multi | 0.2199 → 0.2111 | 1.4114 → 0.8743 | 12.0516 → 12.2380 | 16.8915 → 16.6615 | 252.4817 → 249.3984 | 16.6694 → 16.6645 |
+| Resume to first observed present (ms) | — | — | — | — | — | 60.2097 → 172.1081 |
+
+**Failed acceptance:** `python tests/video_live.py trim release` exits 1, 114.89 MiB vs <50. Repeated manual pauses (baseline/final modes, 5.5 s): 120.64/190.15/213.15 → 114.89/143.64/143.64. Retained output explains only part; investigate driver allocation lifetimes with ETW before dropping visible frames. Resume samples 67.160/56.320/57.149 → 220.623/100.892/194.809 ms: slower despite correct position (-20 to +150 ms probe tolerance). No claim of seamless scanout/audio. WS increased video and paused, codec increased video/multi, intervals slightly longer video/scene. No overall win claimed.
+
+Review supersedes Phase 3's fail-on-non-SRV behavior: transactional view changes, logged GPU-only copy fallback when MF returns inaccessible planes; hardware regression forces fallback and compares with oracle. Seek preroll yields after ~3 ms batches while retaining previous display; errors reset reader. MF open/individual synchronous reads can still block. Long GOP, loop boundaries, device changes, P010 and unsupported bind negotiation need more testing.
+
+`cargo build --release --offline --locked`, `cargo fmt --all --check`, audit guards and diff check pass. Debug test 73 pass/6 ignored; `cargo test --release --offline --locked -- --include-ignored` 79 pass, none ignored. Release Clippy all targets succeeds with 27 lib-test warnings (20 duplicates). `python tests/shaders_check.py target/release/litewall.exe`: 48/48 stock clean, both target scenes pass. `target/release/litewall smoke --all --settle 2 --out target/check/verified`: 192 tested of 234 indexed; 180 OK, 12 prior refusals, zero new failures or panics; 35 direct NV12. Workshop diagnostics X3571 ×16, X3206 ×16, X3570 ×5, X3078 ×1, X4008 ×1 (2440553694 constellation division by zero); no error X in stderr. No visual certification from compilation. Keep official side-by-side checks for pow domains, depth loop, spectrum, caustics, conditioned groups and missing assets.
+
+`tests/occlusion_live.ps1`: maximized 172.39 → 114.89 MiB, fullscreen 217.14 → 143.64, both zero presents/0.00% GPU covered, resumed 62/63 presents per sample second. Parallax live passed (7.83 mean delta). `python tests/video_live.py caps release`: 19.997/59.992/29.996 FPS all visible; direct probe passed. See target/check/{measurements.json,verified.stderr,review-clippy.log,trim.log,occlusion.log}.
+
 ## VRAM branch — Phase 3
 `MF_SOURCE_READER_D3D11_BIND_FLAGS` requests shader access; H264 here returns flags 0x208, NV12 array size 12. Full-array views rejected (E_INVALIDARG). Single-slice plane views cached per pool, sample retained through all clone draws. No GPU copy in video playback; test-only copy oracle compares 16 decoded frames after identical 256×144 presentation (failed with slice zero, passed with actual indexed views). Non-SRV decoders now fail explicitly; P010 unverified. Debug 35/35 video smoke. `python tests/video_live.py caps debug`: one MF pool, 19.997/59.992/29.996 presents/s. Use config `"monitor_fps":{"DISPLAY1":20,"DISPLAY2":60,"DISPLAY3":30}` then reload. These cap draws/presents, not the shared content clock. GetDesc1 returned two buffers in DXGI_FORMAT_B8G8R8A8_UNORM (87) for all three. Mixed audit layout loads a second 4K scene, not three independent video decoders. No sharing of a final scene render across different viewport/parallax transforms.
 
