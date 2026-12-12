@@ -56,6 +56,8 @@ struct Surface {
     covered: Option<CoverReason>,
     dirty: bool,
     presents: u64,
+    cap: u32,
+    next_present: Option<Instant>,
 }
 
 struct Slot {
@@ -302,6 +304,8 @@ impl Daemon {
                 covered: None,
                 dirty: true,
                 presents: 0,
+                cap: 0,
+                next_present: None,
             });
         }
         self.parent = Some(parent);
@@ -352,6 +356,14 @@ impl Daemon {
             let s = &mut self.surfaces[i];
             s.dirty = true;
             s.error = None;
+            s.cap = self
+                .cfg
+                .monitor_fps
+                .get(s.mon.short_name())
+                .copied()
+                .unwrap_or(0)
+                .min(1000);
+            s.next_present = None;
             match a {
                 None => {
                     s.key = None;
@@ -394,6 +406,7 @@ impl Daemon {
                     for s in &mut self.surfaces {
                         if s.key.as_ref() == Some(key) && s.covered.is_none() {
                             s.resumed = Some(now);
+                            s.next_present = None;
                             s.dirty = true;
                         }
                     }
@@ -436,6 +449,7 @@ impl Daemon {
                     }
                 );
                 if c.is_none() {
+                    s.next_present = None;
                     s.dirty = true;
                 }
                 s.covered = c;
@@ -507,6 +521,12 @@ impl Daemon {
                 );
             }
             s.presents += 1;
+            if s.cap != 0 {
+                let period = Duration::from_secs_f64(1.0 / s.cap as f64);
+                // Advance from the prior deadline to avoid drift; never replay a backlog.
+                let due = s.next_present.unwrap_or(now) + period;
+                s.next_present = Some(if due <= now { now + period } else { due });
+            }
         }
         s.dirty = false;
     }
@@ -562,6 +582,7 @@ impl Daemon {
                     "playing": s.key.as_ref().and_then(|k| self.slots.get(k)).map(|sl| sl.playing),
                     "covered": s.covered.map(|c| format!("{c:?}")),
                     "presents": s.presents,
+                    "fps_cap":s.cap,
                     "error": s.error,
                 })
             })
@@ -816,6 +837,7 @@ impl Daemon {
                 }
             }
         }
+        let mut pending_present: Option<Instant> = None;
         for i in 0..self.surfaces.len() {
             if self.surfaces[i].dirty
                 && self.surfaces[i].covered.is_none()
@@ -825,6 +847,10 @@ impl Daemon {
                     .and_then(|k| self.slots.get(k))
                     .is_some_and(|slot| slot.playing)
             {
+                if let Some(deadline) = self.surfaces[i].next_present.filter(|t| *t > horizon) {
+                    pending_present = Some(pending_present.map_or(deadline, |p| p.min(deadline)));
+                    continue;
+                }
                 self.render_surface(i, now);
             }
         }
@@ -885,6 +911,9 @@ impl Daemon {
         }
 
         let mut next = self.next_occ_poll;
+        if let Some(t) = pending_present {
+            next = next.min(t);
+        }
         for t in &self.occ_followups {
             next = next.min(*t);
         }

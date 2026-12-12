@@ -51,6 +51,7 @@ impl QuadCB {
 pub enum Pixel {
     Rgba,
     Yuv,
+    YuvArray,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +69,7 @@ pub struct Gfx {
     vs: ID3D11VertexShader,
     ps_rgba: ID3D11PixelShader,
     ps_yuv: ID3D11PixelShader,
+    ps_array: ID3D11PixelShader,
     ps_blend: ID3D11PixelShader,
     cb: ID3D11Buffer,
     pub sampler_linear: ID3D11SamplerState,
@@ -201,6 +203,11 @@ impl Gfx {
             device
                 .CreatePixelShader(&psy, None, Some(&mut ps_yuv))
                 .map_err(werr("CreatePixelShader"))?;
+            let code = compile(src, "core.hlsl", "ps_yuv_array", "ps_4_0")?;
+            let mut ps_array = None;
+            device
+                .CreatePixelShader(&code, None, Some(&mut ps_array))
+                .map_err(werr("array shader"))?;
             let psb = compile(
                 include_str!("blend.hlsl"),
                 "blend.hlsl",
@@ -283,6 +290,7 @@ impl Gfx {
                 vs: vs.unwrap(),
                 ps_rgba: ps_rgba.unwrap(),
                 ps_yuv: ps_yuv.unwrap(),
+                ps_array: ps_array.unwrap(),
                 ps_blend: ps_blend.unwrap(),
                 cb: cb.unwrap(),
                 sampler_linear,
@@ -316,6 +324,14 @@ impl Gfx {
                 .factory
                 .CreateSwapChainForHwnd(&self.device, hwnd, &desc, None, None)
                 .map_err(werr("CreateSwapChainForHwnd"))?;
+            let actual = sc.GetDesc1().map_err(werr("GetDesc1"))?;
+            crate::info!(
+                "swapchain {}x{} buffers={} format={:?}",
+                actual.Width,
+                actual.Height,
+                actual.BufferCount,
+                actual.Format
+            );
             let _ = self
                 .factory
                 .MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
@@ -428,10 +444,15 @@ impl Gfx {
             match pixel {
                 Pixel::Rgba => self.ctx.PSSetShader(&self.ps_rgba, None),
                 Pixel::Yuv => self.ctx.PSSetShader(&self.ps_yuv, None),
+                Pixel::YuvArray => self.ctx.PSSetShader(&self.ps_array, None),
             }
-            self.ctx.PSSetShaderResources(0, Some(srvs));
+            let first = if pixel == Pixel::YuvArray { 2 } else { 0 };
+            self.ctx.PSSetShaderResources(first, Some(srvs));
             self.ctx.PSSetSamplers(0, Some(&[Some(sampler.clone())]));
             self.ctx.Draw(4, 0);
+            if pixel != Pixel::Rgba {
+                self.ctx.PSSetShaderResources(first, Some(&[None, None]));
+            }
         }
     }
 
@@ -468,6 +489,37 @@ impl Gfx {
             self.ctx.Draw(4, 0);
             self.ctx.PSSetShaderResources(0, Some(&[None, None]));
         }
+    }
+
+    pub fn video_plane(
+        &self,
+        tex: &ID3D11Texture2D,
+        format: DXGI_FORMAT,
+        count: u32,
+        slice: u32,
+    ) -> Result<ID3D11ShaderResourceView> {
+        if count == 1 {
+            return self.srv(tex, format);
+        }
+        let desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
+            Format: format,
+            ViewDimension: D3D_SRV_DIMENSION_TEXTURE2DARRAY,
+            Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2DArray: D3D11_TEX2D_ARRAY_SRV {
+                    MostDetailedMip: 0,
+                    MipLevels: 1,
+                    FirstArraySlice: slice,
+                    ArraySize: 1,
+                },
+            },
+        };
+        let mut view = None;
+        unsafe {
+            self.device
+                .CreateShaderResourceView(tex, Some(&desc), Some(&mut view))
+        }
+        .map_err(werr("decoder plane"))?;
+        view.ok_or_else(|| "empty decoder view".into())
     }
 
     pub fn srv(

@@ -9,6 +9,8 @@ def run(mode, profile):
     pipe = r'\\.\pipe\lw-probe-' + work.name
     env = dict(os.environ, LITEWALL_CONFIG=str(work/'config.json'), LITEWALL_LOG=str(work/'daemon.log'), LITEWALL_PIPE=pipe)
     exe = ROOT/'target'/profile/'litewalld.exe'
+    if mode=='caps':
+        (work/'config.json').write_text(json.dumps({'monitor_fps':{'DISPLAY1':20,'DISPLAY2':60,'DISPLAY3':30}}))
     p = sp.Popen([exe,'--no-tray','--ignore-occlusion'],env=env)
     def cmd(command, **extra):
         end=time.monotonic()+6

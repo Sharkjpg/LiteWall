@@ -61,6 +61,9 @@ pub struct Config {
     /// Optional global FPS cap for animated content (0 = native content rate).
     #[serde(default)]
     pub fps_cap: u32,
+    /// Per-output presentation caps by device name; absent or zero means native.
+    #[serde(default)]
+    pub monitor_fps: BTreeMap<String, u32>,
 }
 
 impl Default for Config {
@@ -73,6 +76,7 @@ impl Default for Config {
             we_install: None,
             occlusion_threshold: default_threshold(),
             fps_cap: 0,
+            monitor_fps: BTreeMap::new(),
         }
     }
 }

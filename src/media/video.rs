@@ -75,6 +75,10 @@ pub struct VideoPlayer {
     path: PathBuf,
     mgr: IMFDXGIDeviceManager,
     reader: Option<Reader>,
+    // Keep the IMFSample alive until all cloned monitors have submitted their draws.
+    displayed: Option<IMFSample>,
+    slice: Option<u32>,
+    planes: Vec<Option<(ID3D11ShaderResourceView, ID3D11ShaderResourceView)>>,
     tex: Option<(
         ID3D11Texture2D,
         ID3D11ShaderResourceView,
@@ -147,6 +151,9 @@ impl VideoPlayer {
             mgr: mgr.mgr.clone(),
             reader: None,
             tex: None,
+            displayed: None,
+            slice: None,
+            planes: Vec::new(),
             yuv: yuv_matrix(709, false),
             pending: None,
             clock: Clock::new(Instant::now()),
@@ -179,6 +186,12 @@ impl VideoPlayer {
                 .SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)
                 .ok();
             attrs.SetUINT32(&MF_SOURCE_READER_DISABLE_DXVA, 0).ok();
+            attrs
+                .SetUINT32(
+                    &MF_SOURCE_READER_D3D11_BIND_FLAGS,
+                    D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                )
+                .map_err(|e| format!("MF bind flags: {e}"))?;
             let url = HSTRING::from(self.path.as_os_str());
             let reader = MFCreateSourceReaderFromURL(&url, &attrs).map_err(|e| {
                 format!(
@@ -402,53 +415,46 @@ impl VideoPlayer {
             dx.GetResource(&ID3D11Texture2D::IID, &mut raw)
                 .map_err(|e| format!("IMFDXGIBuffer::GetResource: {e}"))?;
             let src = ID3D11Texture2D::from_raw(raw);
-            let sub = dx.GetSubresourceIndex().unwrap_or(0);
+            let sub = dx
+                .GetSubresourceIndex()
+                .map_err(|e| format!("decoder slice: {e}"))?;
             let mut d = D3D11_TEXTURE2D_DESC::default();
             src.GetDesc(&mut d);
-            let need_new = match &self.tex {
-                Some((_, _, _, w, h)) => *w != d.Width || *h != d.Height,
-                None => true,
-            };
-            if need_new {
-                let desc = D3D11_TEXTURE2D_DESC {
-                    Width: d.Width,
-                    Height: d.Height,
-                    MipLevels: 1,
-                    ArraySize: 1,
-                    Format: d.Format,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    Usage: D3D11_USAGE_DEFAULT,
-                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                    CPUAccessFlags: 0,
-                    MiscFlags: 0,
-                };
-                let mut t = None;
-                gfx.device
-                    .CreateTexture2D(&desc, None, Some(&mut t))
-                    .map_err(|e| format!("CreateTexture2D(video): {e}"))?;
-                let t = t.unwrap();
-                let (yf, cf) = if d.Format == DXGI_FORMAT_P010 {
-                    (DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM)
-                } else {
-                    (DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM)
-                };
-                let ysrv = gfx.srv(&t, yf)?;
-                let csrv = gfx.srv(&t, cf)?;
+            if self.frames_shown == 0 {
                 crate::info!(
-                    "video texture {}x{} {:?} (decoder pool texture, array size {})",
-                    d.Width,
-                    d.Height,
+                    "MF output format {:?} pool {} flags {:#x}",
                     d.Format,
-                    d.ArraySize
+                    d.ArraySize,
+                    d.BindFlags
                 );
-                self.tex = Some((t, ysrv, csrv, d.Width, d.Height));
             }
-            let (t, ..) = self.tex.as_ref().unwrap();
-            gfx.ctx
-                .CopySubresourceRegion(t, 0, 0, 0, 0, &src, sub, None);
+            if d.MipLevels != 1 || sub >= d.ArraySize {
+                return Err("invalid decoder subresource".into());
+            }
+            if d.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 == 0 {
+                return Err(format!(
+                    "decoder did not grant shader access (flags {:#x})",
+                    d.BindFlags
+                ));
+            }
+            if self.tex.as_ref().is_none_or(|(old, ..)| *old != src) {
+                self.planes.clear();
+                self.planes.resize_with(d.ArraySize as usize, || None);
+            }
+            if self.planes[sub as usize].is_none() {
+                let (yf, cf) = match d.Format {
+                    DXGI_FORMAT_NV12 => (DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM),
+                    DXGI_FORMAT_P010 => (DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM),
+                    f => return Err(format!("unsupported decoder format {f:?}")),
+                };
+                let y = gfx.video_plane(&src, yf, d.ArraySize, sub)?;
+                let uv = gfx.video_plane(&src, cf, d.ArraySize, sub)?;
+                self.planes[sub as usize] = Some((y, uv));
+            }
+            let (y, uv) = self.planes[sub as usize].as_ref().unwrap();
+            self.tex = Some((src, y.clone(), uv.clone(), d.Width, d.Height));
+            self.slice = (d.ArraySize > 1).then_some(sub);
+            self.displayed = Some(p.sample);
         }
         self.last_shown = p.disp;
         self.frames_shown += 1;
@@ -480,7 +486,13 @@ impl Content for VideoPlayer {
             if self.reader.is_none() {
                 ", decoder released"
             } else {
-                ""
+                match &self.reader {
+                    Some(r) if self.displayed.is_some() && r.format == DXGI_FORMAT_NV12 => {
+                        ", direct NV12"
+                    }
+                    Some(_) if self.displayed.is_some() => ", direct P010",
+                    _ => "",
+                }
             }
         )
     }
@@ -580,9 +592,14 @@ impl Content for VideoPlayer {
             ..Default::default()
         }
         .with_ndc_rect(pl.ndc[0], pl.ndc[1], pl.ndc[2], pl.ndc[3]);
+
         gfx.draw_quad(
             &cb,
-            Pixel::Yuv,
+            if self.slice.is_some() {
+                Pixel::YuvArray
+            } else {
+                Pixel::Yuv
+            },
             &[Some(ysrv.clone()), Some(csrv.clone())],
             &gfx.sampler_linear,
         );
@@ -605,6 +622,9 @@ impl Content for VideoPlayer {
             // Drop the decoder + its surface pool; recreated (and seeked) on resume.
             self.pending = None;
             self.tex = None;
+            self.displayed = None;
+            self.slice = None;
+            self.planes.clear();
             if let Some(r) = self.reader.take() {
                 unsafe {
                     if let Err(e) = r.reader.Flush(ALL_STREAMS) {
@@ -627,6 +647,87 @@ impl Content for VideoPlayer {
     fn time(&self, now: Instant) -> f32 {
         self.clock.elapsed(now).as_secs_f32()
     }
+}
+
+#[test]
+#[ignore = "requires the bench H.264 file and D3D11 hardware decoder"]
+fn nv12_direct_matches_copy_and_trims() {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+    {
+        let gfx = Gfx::new().unwrap();
+        let mgr = DeviceManager::new(&gfx).unwrap();
+        let mut player =
+            VideoPlayer::open(&mgr, Path::new("bench/media/h264_1440p60.mp4")).unwrap();
+        let (target, rtv, _) = gfx
+            .render_texture(256, 144, DXGI_FORMAT_R8G8B8A8_UNORM)
+            .unwrap();
+        let draw = DrawTarget {
+            rtv: &rtv,
+            w: 256,
+            h: 144,
+            fit: crate::config::Fit::Stretch,
+            time: 0.0,
+            screen: [0; 4],
+        };
+        let mut slices = std::collections::HashSet::new();
+        for _ in 0..16 {
+            let p = player.read_next().unwrap();
+            let dx: IMFDXGIBuffer =
+                unsafe { p.sample.GetBufferByIndex(0).unwrap().cast().unwrap() };
+            let sub = unsafe { dx.GetSubresourceIndex().unwrap() };
+            slices.insert(sub);
+            player.show(&gfx, p).unwrap();
+            gfx.begin(&rtv, 256, 144, [0.0; 4]);
+            player.draw(&gfx, &draw);
+            let direct = gfx.readback_rgba(&target).unwrap().2;
+            // Test oracle only: original copied-surface path on this exact sample.
+            let (src, ..) = player.tex.as_ref().unwrap();
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            unsafe { src.GetDesc(&mut desc) };
+            assert_eq!(desc.Format, DXGI_FORMAT_NV12);
+            desc.ArraySize = 1;
+            desc.MiscFlags = 0;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE.0 as u32;
+            let mut tmp = None;
+            unsafe {
+                gfx.device
+                    .CreateTexture2D(&desc, None, Some(&mut tmp))
+                    .unwrap()
+            };
+            let tmp = tmp.unwrap();
+            unsafe {
+                gfx.ctx
+                    .CopySubresourceRegion(&tmp, 0, 0, 0, 0, src, sub, None)
+            };
+            let y = gfx.srv(&tmp, DXGI_FORMAT_R8_UNORM).unwrap();
+            let uv = gfx.srv(&tmp, DXGI_FORMAT_R8G8_UNORM).unwrap();
+            gfx.begin(&rtv, 256, 144, [0.0; 4]);
+            gfx.draw_quad(
+                &QuadCB {
+                    yuv: player.yuv,
+                    ..Default::default()
+                },
+                Pixel::Yuv,
+                &[Some(y), Some(uv)],
+                &gfx.sampler_linear,
+            );
+            let reference = gfx.readback_rgba(&target).unwrap().2;
+            assert!(reference == direct, "decoder slice {sub} differs");
+            assert!(reference.chunks_exact(4).any(|p| p[0] > 64));
+        }
+        assert!(slices.len() > 1);
+        player.set_playing(false, Instant::now());
+        player.trim();
+        assert!(
+            player.reader.is_none()
+                && player.tex.is_none()
+                && player.displayed.is_none()
+                && player.pending.is_none()
+                && player.planes.is_empty()
+        );
+    }
+    unsafe { CoUninitialize() };
 }
 
 pub fn is_video_path(p: &Path) -> bool {
