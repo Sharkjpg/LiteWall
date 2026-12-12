@@ -11,6 +11,46 @@ pub fn val(v: &Value) -> &Value {
     }
 }
 
+fn prop_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => if *b { "1".into() } else { "0".into() },
+        Value::Number(n) => match n.as_f64() {
+            Some(f) if f.fract() == 0.0 => format!("{}", f as i64),
+            Some(f) => format!("{f}"),
+            None => n.to_string(),
+        },
+        o => o.to_string(),
+    }
+}
+
+/// Replace user-property bindings in a scene tree with the project's current property values:
+///  * `{"user": "name", "value": v}` → `properties.name.value` (or `v` if the property is unknown)
+///  * `{"user": {"name": "style", "condition": "1"}, "value": v}` → `properties.style.value == "1"`
+/// `props` is `project.json` → `general.properties`.
+pub fn resolve_user_properties(v: &mut Value, props: &Map<String, Value>) {
+    match v {
+        Value::Object(o) if o.contains_key("user") && o.len() <= 3 => {
+            let fallback = o.get("value").cloned().unwrap_or(Value::Null);
+            let resolved = match &o["user"] {
+                Value::String(name) => props.get(name).and_then(|p| p.get("value")).cloned().unwrap_or(fallback),
+                Value::Object(u) => {
+                    let name = u.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                    match (props.get(name).and_then(|p| p.get("value")), u.get("condition")) {
+                        (Some(pv), Some(cond)) => Value::Bool(prop_string(pv) == prop_string(cond)),
+                        _ => fallback,
+                    }
+                }
+                _ => fallback,
+            };
+            *v = resolved;
+        }
+        Value::Object(o) => o.values_mut().for_each(|x| resolve_user_properties(x, props)),
+        Value::Array(a) => a.iter_mut().for_each(|x| resolve_user_properties(x, props)),
+        _ => {}
+    }
+}
+
 pub fn get<'a>(o: &'a Value, k: &str) -> Option<&'a Value> {
     o.get(k).map(val).filter(|v| !v.is_null())
 }
@@ -85,6 +125,8 @@ pub enum LayerKind {
     Solid,
     /// Effect-only layers that operate on what is behind them (fullscreen/compose/project).
     Compose,
+    /// Particle system (`particle` object); simulated + drawn by `particles.rs`.
+    Particle,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +167,10 @@ pub struct Layer {
     pub puppet: bool,
     /// Material constant values (e.g. "Alpha", "Brightness") for genericimage shaders.
     pub material_constants: Map<String, Value>,
+    /// Particle system definition file (LayerKind::Particle).
+    pub particle: Option<String>,
+    /// Per-instance particle overrides (`instanceoverride`: rate/count/size/speed/alpha/...).
+    pub instance_override: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -203,9 +249,34 @@ pub fn parse_scene(scene: &Value, vfs: &Vfs) -> SceneDesc {
     for ob in scene.get("objects").and_then(|o| o.as_array()).cloned().unwrap_or_default() {
         let name = ob.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
         let id = ob.get("id").and_then(|i| i.as_i64()).unwrap_or(-1);
-        let what = if get(&ob, "particle").is_some() {
-            Some("particle system (stage 4)")
-        } else if get(&ob, "text").is_some() {
+        if let Some(pf) = get(&ob, "particle").and_then(|v| v.as_str()) {
+            layers.push(Layer {
+                id,
+                name: name.clone(),
+                kind: LayerKind::Particle,
+                parent: ob.get("parent").and_then(|p| p.as_i64()),
+                origin: vecn(get(&ob, "origin"), [0.0; 3]),
+                scale: vecn(get(&ob, "scale"), [1.0; 3]),
+                angles: vecn(get(&ob, "angles"), [0.0; 3]),
+                size: [0.0, 0.0],
+                visible: bool_of(get(&ob, "visible"), true),
+                alpha: get(&ob, "alpha").and_then(f32_of).unwrap_or(1.0),
+                color: vecn(get(&ob, "color"), [1.0; 3]),
+                brightness: get(&ob, "brightness").and_then(f32_of).unwrap_or(1.0),
+                texture: None,
+                shader: String::new(),
+                blend: BlendMode::Additive,
+                color_blend_mode: 0,
+                parallax_depth: vecn(get(&ob, "parallaxDepth"), [0.0, 0.0]),
+                effects: vec![],
+                puppet: false,
+                material_constants: Map::new(),
+                particle: Some(pf.to_string()),
+                instance_override: ob.get("instanceoverride").and_then(|o| o.as_object()).cloned().unwrap_or_default(),
+            });
+            continue;
+        }
+        let what = if get(&ob, "text").is_some() {
             Some("text layer")
         } else if get(&ob, "sound").is_some() {
             Some("sound (audio playback not supported)")
@@ -242,6 +313,8 @@ pub fn parse_scene(scene: &Value, vfs: &Vfs) -> SceneDesc {
                     effects: vec![],
                     puppet: false,
                     material_constants: Map::new(),
+                    particle: None,
+                    instance_override: Map::new(),
                 });
             } else {
                 skipped.push(format!("#{id} '{name}': {}", what.unwrap()));
@@ -300,6 +373,8 @@ pub fn parse_scene(scene: &Value, vfs: &Vfs) -> SceneDesc {
             effects: parse_effects(&ob),
             puppet: model.get("puppet").is_some(),
             material_constants,
+            particle: None,
+            instance_override: Map::new(),
         });
     }
     SceneDesc {
@@ -350,6 +425,16 @@ impl Affine {
             ],
         }
     }
+    pub fn inverse(&self) -> Option<Affine> {
+        let [a, b, c, d, e, f] = self.m;
+        let det = a * e - b * d;
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let (ia, ib, id, ie) = (e / det, -b / det, -d / det, a / det);
+        Some(Affine { m: [ia, ib, -(ia * c + ib * f), id, ie, -(id * c + ie * f)] })
+    }
+
     pub fn apply(&self, x: f32, y: f32) -> (f32, f32) {
         (self.m[0] * x + self.m[1] * y + self.m[2], self.m[3] * x + self.m[4] * y + self.m[5])
     }
@@ -436,11 +521,14 @@ mod tests {
                 {"id": 5, "name": "Hidden", "image": "models/bg.json", "visible": {"user": "x", "value": false}},
             ]
         });
-        let s = parse_scene(&scene, &vfs);
+        let mut s = parse_scene(&scene, &vfs);
         assert_eq!((s.width, s.height), (3840.0, 2160.0));
         assert_eq!(s.clear, [0.7, 0.7, 0.7]);
         assert!(s.camera_parallax);
-        assert_eq!(s.layers.len(), 2);
+        assert_eq!(s.layers.len(), 3);
+        assert_eq!(s.layers[1].kind, LayerKind::Particle);
+        assert_eq!(s.layers[1].particle.as_deref(), Some("particles/snow.json"));
+        s.layers.remove(1);
         let bg = &s.layers[0];
         assert_eq!(bg.texture.as_deref(), Some("bg"));
         assert_eq!(bg.kind, LayerKind::Image);
@@ -450,7 +538,7 @@ mod tests {
         assert_eq!(bg.effects[0].passes[0].textures, vec![None, Some("util/white".to_string())]);
         assert!(!s.layers[1].visible);
         assert_eq!(s.drawable().count(), 1);
-        assert_eq!(s.skipped.len(), 3, "{:?}", s.skipped);
+        assert_eq!(s.skipped.len(), 2, "{:?}", s.skipped);
     }
 
     #[test]
@@ -471,6 +559,37 @@ mod tests {
         let (x, y) = w.apply(0.0, 0.0);
         // child at (10,0) in parent space → scaled x2 → rotated 90° → (0,20) → +100,100
         assert!((x - 100.0).abs() < 1e-3 && (y - 120.0).abs() < 1e-3, "{x},{y}");
+    }
+
+    #[test]
+    fn user_properties_resolve() {
+        let props: Map<String, Value> = serde_json::from_value(json!({
+            "style": {"type": "combo", "value": 1},
+            "tint": {"type": "color", "value": "1 0 0"}
+        }))
+        .unwrap();
+        let mut scene = json!({"objects": [
+            {"name": "a", "visible": {"user": {"name": "style", "condition": "0"}, "value": true}},
+            {"name": "b", "visible": {"user": {"name": "style", "condition": "1"}, "value": false}},
+            {"name": "c", "color": {"user": "tint", "value": "1 1 1"}},
+            {"name": "d", "color": {"user": "missing", "value": "0 1 0"}}
+        ]});
+        resolve_user_properties(&mut scene, &props);
+        let o = &scene["objects"];
+        assert_eq!(o[0]["visible"], json!(false));
+        assert_eq!(o[1]["visible"], json!(true));
+        assert_eq!(o[2]["color"], json!("1 0 0"));
+        assert_eq!(o[3]["color"], json!("0 1 0"));
+    }
+
+    #[test]
+    fn affine_inverse_roundtrip() {
+        let m = Affine::translate(3.0, -2.0).mul(&Affine::rotate(0.7)).mul(&Affine::scale(2.0, 0.5));
+        let inv = m.inverse().unwrap();
+        let (x, y) = m.apply(5.0, 7.0);
+        let (a, b) = inv.apply(x, y);
+        assert!((a - 5.0).abs() < 1e-4 && (b - 7.0).abs() < 1e-4);
+        assert!(Affine::scale(0.0, 1.0).inverse().is_none());
     }
 
     #[test]

@@ -27,6 +27,8 @@ pub struct GpuTex {
     pub frames: Vec<SpriteUv>,
     pub total: f32,
     pub clamp: bool,
+    /// Single-channel (R8) texture: WE treats it as an alpha mask (rgb = 1, a = r).
+    pub alpha_mask: bool,
 }
 
 impl GpuTex {
@@ -208,6 +210,7 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
         frames,
         total,
         clamp: t.flags & tex::FLAG_CLAMP != 0,
+        alpha_mask: t.format == TexFormat::R8 && !t.is_encoded(),
     })
 }
 
@@ -248,6 +251,10 @@ mod tests {
     }
 }
 
+fn fn_wants_mouse(d: &super::particles::SystemDesc) -> bool {
+    d.control_points.iter().any(|c| c.follow_mouse) || d.children.iter().any(|c| fn_wants_mouse(&c.desc))
+}
+
 pub struct SceneContent {
     pub title: String,
     pub desc: SceneDesc,
@@ -264,6 +271,18 @@ pub struct SceneContent {
     /// Smoothed cursor position (virtual-screen pixels) for camera parallax.
     cursor: Option<(f32, f32)>,
     last_update: Instant,
+    particles: Vec<ParticleLayer>,
+    particle_gpu: Option<super::particle_gpu::ParticleGpu>,
+    last_step: Instant,
+}
+
+struct ParticleLayer {
+    id: i64,
+    sim: super::particles::Sim,
+    node: super::particle_gpu::RenderNode,
+    /// Last object→NDC transform and monitor rect, to map the cursor into object space.
+    last_m: Option<(Affine, [i32; 4])>,
+    wants_mouse: bool,
 }
 
 impl SceneContent {
@@ -273,6 +292,9 @@ impl SceneContent {
         let mut warnings: Vec<String> = desc.skipped.clone();
         let mut drawn = 0;
         for (_, l) in desc.drawable() {
+            if l.kind == LayerKind::Particle {
+                continue; // handled below
+            }
             if l.kind != LayerKind::Image {
                 drawn += 1;
                 continue;
@@ -305,11 +327,51 @@ impl SceneContent {
                 warnings.push(format!("#{} '{}': puppet warp animation not supported (drawn static)", l.id, l.name));
             }
         }
+        // Particle systems.
+        let mut particles = Vec::new();
+        let mut tex_cache = HashMap::new();
+        for (_, l) in desc.drawable() {
+            if l.kind != LayerKind::Particle {
+                continue;
+            }
+            let Some(pf) = &l.particle else { continue };
+            let load = |p: &str| vfs.read_json(p).ok();
+            let parsed = vfs.read_json(pf).and_then(|v| super::particles::parse_system(&v, &load, 0));
+            match parsed {
+                Ok(d) => {
+                    for u in &d.unsupported {
+                        warnings.push(format!("#{} '{}': particles: {u} ignored", l.id, l.name));
+                    }
+                    let node = super::particle_gpu::RenderNode::build(gfx, &vfs, &d, &mut tex_cache, &mut warnings);
+                    let wants_mouse = fn_wants_mouse(&d);
+                    let start = d.starttime;
+                    let mut sim = super::particles::Sim::new(d, super::particles::Overrides::parse(&l.instance_override), l.id as u64);
+                    if start > 0.0 {
+                        sim.prewarm(start);
+                    }
+                    particles.push(ParticleLayer { id: l.id, sim, node, last_m: None, wants_mouse });
+                    drawn += 1;
+                }
+                Err(e) => warnings.push(format!("#{} '{}': particle system {pf}: {e}", l.id, l.name)),
+            }
+        }
+        let particle_gpu = if particles.is_empty() {
+            None
+        } else {
+            match super::particle_gpu::ParticleGpu::new(gfx) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    warnings.push(format!("particle pipeline: {e}"));
+                    particles.clear();
+                    None
+                }
+            }
+        };
         if drawn == 0 {
             return Err(format!("scene '{title}' has no drawable layers ({} skipped)", warnings.len()));
         }
         let effects = super::effects::EffectStack::build(gfx, &desc, &vfs, &mut warnings);
-        let animated = textures.values().flatten().any(|t| !t.frames.is_empty()) || effects.animated() || desc.camera_shake;
+        let animated = textures.values().flatten().any(|t| !t.frames.is_empty()) || effects.animated() || desc.camera_shake || !particles.is_empty();
         for w in &warnings {
             crate::warn!("scene '{title}': {w}");
         }
@@ -329,6 +391,9 @@ impl SceneContent {
             effects,
             cursor: None,
             last_update: now,
+            particles,
+            particle_gpu,
+            last_step: now,
         })
     }
 
@@ -389,12 +454,14 @@ impl SceneContent {
 impl Content for SceneContent {
     fn describe(&self) -> String {
         format!(
-            "scene '{}' [{}x{}, {} layers drawn, {} effects active, {} warnings{}]",
+            "scene '{}' [{}x{}, {} layers drawn, {} effects active, {} particle systems / {} particles, {} warnings{}]",
             self.title,
             self.desc.width,
             self.desc.height,
             self.desc.drawable().count(),
             self.effects.active_count(),
+            self.particles.len(),
+            self.particles.iter().map(|p| p.sim.total_count()).sum::<usize>(),
             self.warnings.len(),
             if self.animated { ", animated" } else { ", static" }
         )
@@ -419,6 +486,28 @@ impl Content for SceneContent {
                     parallax_changed = true;
                 }
                 *cur = (nx, ny);
+            }
+        }
+        if !self.particles.is_empty() && now >= self.next {
+            let dt = now.saturating_duration_since(self.last_step).as_secs_f32();
+            self.last_step = now;
+            let mut cur = windows::Win32::Foundation::POINT::default();
+            let have_cursor = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut cur) }.is_ok();
+            for pl in &mut self.particles {
+                let mut cps: [Option<[f32; 3]>; 8] = [None; 8];
+                if pl.wants_mouse && have_cursor {
+                    if let Some((m, [l, t, r, b])) = pl.last_m {
+                        if r > l && b > t {
+                            let x = (cur.x - l) as f32 / (r - l) as f32 * 2.0 - 1.0;
+                            let y = 1.0 - (cur.y - t) as f32 / (b - t) as f32 * 2.0;
+                            if let Some(inv) = m.inverse() {
+                                let (lx, ly) = inv.apply(x, y);
+                                cps = [Some([lx, ly, 0.0]); 8];
+                            }
+                        }
+                    }
+                }
+                pl.sim.step(dt, &cps);
             }
         }
         if !self.animated {
@@ -476,6 +565,17 @@ impl Content for SceneContent {
                     let (img, uv) = gt.frame_at(time);
                     let (w, h) = if l.size[0] > 0.0 { (l.size[0], l.size[1]) } else { (gt.width as f32, gt.height as f32) };
                     (gt.srvs[img].clone(), uv, w, h)
+                }
+                LayerKind::Particle => {
+                    let m = to_ndc.mul(&world);
+                    let b = l.brightness;
+                    let tint = [l.color[0] * b, l.color[1] * b, l.color[2] * b, l.alpha.clamp(0.0, 1.0)];
+                    let id = l.id;
+                    if let (Some(pg), Some(pl)) = (self.particle_gpu.as_ref(), self.particles.iter_mut().find(|p| p.id == id)) {
+                        pl.node.draw(gfx, pg, &self.white, &pl.sim, &m, tint);
+                        pl.last_m = Some((m, t.screen));
+                    }
+                    continue;
                 }
                 LayerKind::Compose => {
                     // Effects applied to whatever is already drawn underneath this layer.

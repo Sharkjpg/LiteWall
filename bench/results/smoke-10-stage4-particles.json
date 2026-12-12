@@ -1,0 +1,100 @@
+{
+  "errors": 0,
+  "gpu": "AMD Radeon RX 9070 XT",
+  "ok": 10,
+  "panics": 0,
+  "presets_indexed": 234,
+  "results": [
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1177716220\\Sequence 01.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=0] (load 156 ms, mean luma 63)",
+      "id": "1177716220",
+      "ms": 705,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s4\\1177716220.png",
+      "status": "ok",
+      "title": "H3H3 dance windows 10",
+      "type": "video"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1345100339\\noire_night_v2.mp4 [H264 3440x1440 30.0fps, hw-decode, shown=16 dropped=0] (load 51 ms, mean luma 13)",
+      "id": "1345100339",
+      "ms": 583,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s4\\1345100339.png",
+      "status": "ok",
+      "title": "Noire night",
+      "type": "video"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1607607917\\aye.mp4 [H264 480x360 30.0fps, hw-decode, shown=16 dropped=0] (load 7 ms, mean luma 147)",
+      "id": "1607607917",
+      "ms": 559,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s4\\1607607917.png",
+      "status": "ok",
+      "title": "Water Ice Salt Aye",
+      "type": "video"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\2544742554\\vid.mp4 [H264 1920x1080 59.9fps, hw-decode, shown=31 dropped=0] (load 20 ms, mean luma 0)",
+      "id": "2544742554",
+      "ms": 542,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s4\\2544742554.png",
+      "status": "ok",
+      "title": "Escape from Tarkov GTA IV loading screen",
+      "type": "video"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\828722349\\switzerland_alps_mountains_night_beautiful_landscape_windy_1920x1080.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=0] (load 8 ms, mean luma 47)",
+      "id": "828722349",
+      "ms": 539,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s4\\828722349.png",
+      "status": "ok",
+      "title": "Alps Mountains - Windy & Snowing",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Duck Walking' [1920x1080, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 311 ms, mean luma 68)",
+      "id": "1084199771",
+      "ms": 892,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s4\\1084199771.png",
+      "status": "ok",
+      "title": "Duck Walking",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Thanos 4K' [3840x2160, 2 layers drawn, 7 effects active, 1 particle systems / 36 particles, 0 warnings, animated] (load 475 ms, mean luma 118)",
+      "id": "1616704944",
+      "ms": 1038,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s4\\1616704944.png",
+      "status": "ok",
+      "title": "Thanos 4K",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Blue Space' [3840x1080, 4 layers drawn, 5 effects active, 3 particle systems / 0 particles, 1 warnings, animated] (load 311 ms, mean luma 60)",
+      "id": "2089556889",
+      "ms": 861,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s4\\2089556889.png",
+      "status": "ok",
+      "title": "Blue Space",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'cyberpunk edgerunners' [3840x2160, 26 layers drawn, 5 effects active, 4 particle systems / 419 particles, 8 warnings, animated] (load 338 ms, mean luma 48)",
+      "id": "2885492021",
+      "ms": 920,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s4\\2885492021.png",
+      "status": "ok",
+      "title": "cyberpunk edgerunners",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Wireframe F-14 (reactive)' [1920x1080, 1 layers drawn, 3 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 179 ms, mean luma 18)",
+      "id": "3521003583",
+      "ms": 710,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke10-s4\\3521003583.png",
+      "status": "ok",
+      "title": "Wireframe F-14 (reactive)",
+      "type": "scene"
+    }
+  ],
+  "tested": 10
+}

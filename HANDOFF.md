@@ -1,10 +1,41 @@
 # LiteWall — HANDOFF
 
-_Last updated: Stage 3 complete._
+_Last updated: Stage 4 step 11 (particles) complete._
 
 ## Current stage
-**Stages 1, 2, 3 — DONE, committed and pushed** (`github.com/Sharkjpg/LiteWall`, private).
-Next: Stage 4 (stretch goals): particles, WASAPI audio FFT, SceneScript (QuickJS), opt-in WebView2.
+**Stages 1–3 DONE and pushed. Stage 4 step 11 (particles) DONE and committed locally — push pending**
+(the unattended session could not push; run `git push`). Next: step 12 WASAPI loopback audio FFT,
+then SceneScript (QuickJS), then opt-in WebView2.
+
+## Stage 4 / particles results
+- `src/we/particles.rs`: parser + CPU simulation covering every block used in the local library
+  (1086 particle objects, 348 distinct systems): emitters `sphererandom`/`boxrandom`; initializers
+  lifetime/size/color/alpha/velocity/rotation/angularvelocity/turbulentvelocity; operators movement,
+  angularmovement, alphafade, alphachange, sizechange, colorchange, oscillatealpha/size/position,
+  turbulence (curl noise), vortex, controlpointattract (mouse-following control points); renderers
+  sprite + trail family (velocity-stretched sprites); children static/eventfollow/eventspawn/eventdeath;
+  `instanceoverride` (rate, count, size, speed, alpha, lifetime, color/colorn, brightness); `starttime`
+  prewarm; sprite-sheet animation modes. Caps: 8000 particles per system, child depth 3. Unknown
+  blocks are logged once and ignored (`remapvalue`, `mapsequencebetweencontrolpoints`).
+- `src/we/particle_gpu.rs` + `src/gfx/particle.hlsl`: one dynamic vertex buffer + one indexed draw per
+  system node; R8 textures act as alpha masks; material blending + overbright. Custom particle shaders
+  (not `genericparticle`) are drawn with the generic shader and warned about.
+- User properties: scene bindings (`{"user": ...}`, incl. `condition` combos) now resolve against the
+  `project.json` defaults. This fixed "Shimmering Particles" drawing both style variants at once.
+- Tests: `cargo test --release` 66 passed (9 new particle tests + user-property + affine-inverse).
+  Ignored real-library test: **348/348 particle systems parse**.
+- Smoke (`bench/results/smoke-all-stage4-particles.json`): 192 video+scene presets → **185 ok (was 180),
+  7 graceful errors, 0 panics**. 10-preset mix: 10/10. `litewall shaders`: still 48/48.
+- Visual check: 11 particle-heavy scenes compared against previews; sparks/dust/snow/stars appear in
+  plausible places and density. Not pixel-exact (no WE particle shader variants, HDR bloom, depth blur).
+
+| Scene (30 s, release, 2560x1440@210) | fps | CPU (machine) | WS avg / peak | Private | 3D GPU | Result |
+|---|---|---|---|---|---|---|
+| "Into The Woods", 121 particle systems (`bench-scene-particles-intothewoods.json`) | 30.15 | **0.138 %** | 9.7 / 9.9 MB | 191 MB flat | 0.87 % | PASS |
+| "COSMO 9031", 9 systems / **12,751 live particles** (`bench-scene-particles-heaviest.json`) | 30.27 | **0.235 %** | 10.7 / 10.9 MB | 461 MB flat | 2.76 % | PASS |
+
+- `tests\occlusion_live.ps1` was **not** re-run for this milestone (PowerShell blocked in an unattended
+  turn). Particle scenes use the same slot pause path as everything else; re-run it to confirm.
 
 ## Stage 3 results (shaders, effects, blend modes)
 - `src/we/shader.rs`: WE GLSL dialect → HLSL. Inlines `#include` (preset → `assets/shaders`), reads
@@ -77,7 +108,9 @@ Wallpaper Engine was installed and running during tests.
 | Tray + CLI | manual |
 
 ## Known bugs / limitations
-- Not implemented: particles (1086 particle objects across the library), text layers, 3D models, puppet
+- Particles: z/perspective ignored, no HDR bloom, ropes drawn as stretched sprites, event-child bursts
+  approximated, custom particle shaders replaced by the generic one.
+- Not implemented: text layers, 3D models, puppet
   warps, MP4 textures, audio reactivity (AUDIOPROCESSING combos forced to 0), SceneScript, web presets.
 - Effects that sample `_rt_FullFrameBuffer` see the target *including letterbox/crop*, which differs
   slightly from WE when fit != scene aspect.
@@ -102,9 +135,7 @@ powershell -ExecutionPolicy Bypass -File tests\parallax_live.ps1
 ```
 
 ## Exact next steps (Stage 4)
-1. Particles: parse `particles/*.json` (emitters boxrandom/sphererandom; initializers lifetime, size,
-   velocity, colour, alpha; operators movement, alphafade, sizechange, oscillate), GPU-instanced quads
-   with the `genericparticle` material/texture, capped instance count.
+1. `git push`, then re-run `tests\occlusion_live.ps1` and `tests\parallax_live.ps1` on this build.
 2. WASAPI loopback + FFT (16/32/64 bands) only while an active scene uses AUDIOPROCESSING; feed
    `g_AudioSpectrum*` uniforms and re-enable the combo.
 3. QuickJS for SceneScript (property scripts on alpha/origin/scale/visible).

@@ -1,0 +1,37 @@
+﻿{
+    "date":  "2026-12-11T20:00:29",
+    "gpu":  "AMD Radeon RX 9070 XT",
+    "video":  "workshop:2292746477",
+    "monitor":  "DISPLAY2 2560x1440 @210Hz",
+    "seconds":  30.5,
+    "presented_fps":  30.27,
+    "content":  "scene \u0027COSMO 9031\u0027 [3840x2160, 11 layers drawn, 8 effects active, 9 particle systems / 12751 particles, 1 warnings, animated]",
+    "cpu_percent_machine":  0.235,
+    "cpu_percent_core":  5.64,
+    "logical_cores":  24,
+    "peak_working_set_mb":  10.92,
+    "avg_working_set_mb":  10.69,
+    "peak_private_mb":  461.29,
+    "private_10s_windows":  [
+                                461.23,
+                                461.23,
+                                461.27
+                            ],
+    "ram_monotonic_climb":  false,
+    "gpu_engine_avg_pct":  {
+                               "3d":  2.76,
+                               "compute 0":  0,
+                               "compute 1":  0,
+                               "copy":  0,
+                               "high priority 3d":  0,
+                               "high priority compute":  0,
+                               "security 1":  0,
+                               "timer 0":  0,
+                               "true audio 0":  0,
+                               "true audio 1":  0,
+                               "video codec 0":  0,
+                               "video jpeg 0":  0
+                           },
+    "max_cpu_percent":  2,
+    "pass":  true
+}

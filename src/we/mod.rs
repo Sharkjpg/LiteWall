@@ -1,6 +1,8 @@
 //! Wallpaper Engine preset support: discovery, project.json index, .pkg/.tex, scenes.
 
 pub mod effects;
+pub mod particle_gpu;
+pub mod particles;
 pub mod pkg;
 pub mod project;
 pub mod render;
@@ -80,7 +82,14 @@ pub fn load_scene(ctx: &LoadCtx, p: &Preset, assets: Option<&Path>) -> Result<re
         crate::warn!("Wallpaper Engine assets/ folder not found; scenes using shared assets will be incomplete");
     }
     let vfs = vfs::Vfs::new(Some(&p.dir), pkg, assets);
-    let scene_json = vfs.read_json(&file)?;
+    let mut scene_json = vfs.read_json(&file)?;
+    // Apply the preset's user properties (defaults from project.json) to every binding.
+    let props = std::fs::read(p.dir.join("project.json"))
+        .ok()
+        .and_then(|b| project::parse_json_lenient(&b).ok())
+        .and_then(|v| v.get("general").and_then(|g| g.get("properties")).and_then(|x| x.as_object()).cloned())
+        .unwrap_or_default();
+    scene::resolve_user_properties(&mut scene_json, &props);
     let desc = scene::parse_scene(&scene_json, &vfs);
     let fps = if ctx.cfg.fps_cap > 0 { ctx.cfg.fps_cap } else { 30 };
     render::SceneContent::load(ctx.gfx, &p.title, desc, vfs, fps)

@@ -1,0 +1,37 @@
+﻿{
+    "date":  "2026-12-11T19:56:20",
+    "gpu":  "AMD Radeon RX 9070 XT",
+    "video":  "workshop:1487388360",
+    "monitor":  "DISPLAY2 2560x1440 @210Hz",
+    "seconds":  30.6,
+    "presented_fps":  30.15,
+    "content":  "scene \u0027Into The Woods\u0027 [3840x2160, 122 layers drawn, 1 effects active, 0 warnings, animated]",
+    "cpu_percent_machine":  0.138,
+    "cpu_percent_core":  3.32,
+    "logical_cores":  24,
+    "peak_working_set_mb":  9.93,
+    "avg_working_set_mb":  9.68,
+    "peak_private_mb":  191.38,
+    "private_10s_windows":  [
+                                191.32,
+                                191.32,
+                                191.36
+                            ],
+    "ram_monotonic_climb":  false,
+    "gpu_engine_avg_pct":  {
+                               "3d":  0.87,
+                               "compute 0":  0,
+                               "compute 1":  0,
+                               "copy":  0,
+                               "high priority 3d":  0,
+                               "high priority compute":  0,
+                               "security 1":  0,
+                               "timer 0":  0,
+                               "true audio 0":  0,
+                               "true audio 1":  0,
+                               "video codec 0":  0,
+                               "video jpeg 0":  0
+                           },
+    "max_cpu_percent":  2,
+    "pass":  true
+}

@@ -1,0 +1,1731 @@
+{
+  "errors": 7,
+  "gpu": "AMD Radeon RX 9070 XT",
+  "ok": 185,
+  "panics": 0,
+  "presets_indexed": 234,
+  "results": [
+    {
+      "detail": "scene 'Luminiscent flow 2 (4K)' [3840x2160, 4 layers drawn, 2 effects active, 3 particle systems / 157 particles, 0 warnings, animated] (load 350 ms, mean luma 42)",
+      "id": "1108082133",
+      "ms": 872,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1108082133.png",
+      "status": "ok",
+      "title": "Luminiscent flow 2 (4K)",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Watching the Universe (blue)' [1920x1080, 3 layers drawn, 5 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 243 ms, mean luma 70)",
+      "id": "1169486096",
+      "ms": 767,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1169486096.png",
+      "status": "ok",
+      "title": "Watching the Universe (blue)",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1184945377\\latenight_19201080_30_Main51_VBR2550.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=7] (load 214 ms, mean luma 45)",
+      "id": "1184945377",
+      "ms": 740,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1184945377.png",
+      "status": "ok",
+      "title": "LateNight1",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Code Geass 2' [1920x1080, 1 layers drawn, 3 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 178 ms, mean luma 91)",
+      "id": "1186379058",
+      "ms": 698,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1186379058.png",
+      "status": "ok",
+      "title": "Code Geass 2",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1233736504\\D.O.O.T - Hydrogen [Spooky warning].mp4 [H264 1280x720 30.0fps, hw-decode, shown=16 dropped=0] (load 51 ms, mean luma 0)",
+      "id": "1233736504",
+      "ms": 579,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1233736504.png",
+      "status": "ok",
+      "title": "D.O.O.T - Hydrogen [Spooky warning]",
+      "type": "video"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1237252839\\Comp 1_2.mp4 [H264 1920x1080 60.0fps, hw-decode, shown=31 dropped=0] (load 25 ms, mean luma 31)",
+      "id": "1237252839",
+      "ms": 549,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1237252839.png",
+      "status": "ok",
+      "title": "Invitational Black Rainbow6 Siege 2018 1080p (Animated) By Luk4h",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'DDLC Monika' [1920x1080, 5 layers drawn, 7 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 332 ms, mean luma 147)",
+      "id": "1264170639",
+      "ms": 865,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1264170639.png",
+      "status": "ok",
+      "title": "DDLC Monika",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'FireWatch Night' [3840x2160, 2 layers drawn, 1 effects active, 1 particle systems / 15 particles, 0 warnings, animated] (load 285 ms, mean luma 39)",
+      "id": "1266862707",
+      "ms": 818,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1266862707.png",
+      "status": "ok",
+      "title": "FireWatch Night",
+      "type": "scene"
+    },
+    {
+      "detail": "scene '4K & 2K Aurora Lake' [3840x2130, 2 layers drawn, 2 effects active, 1 particle systems / 479 particles, 0 warnings, animated] (load 291 ms, mean luma 48)",
+      "id": "1275921440",
+      "ms": 829,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1275921440.png",
+      "status": "ok",
+      "title": "4K & 2K Aurora Lake",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1311534675\\Snowfall in Forest   FREE Motion Background Animation - 4K.mp4 [H264 2560x1440 30.0fps, hw-decode, shown=16 dropped=0] (load 64 ms, mean luma 105)",
+      "id": "1311534675",
+      "ms": 590,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1311534675.png",
+      "status": "ok",
+      "title": "Winter Forest",
+      "type": "video"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1345100339\\noire_night_v2.mp4 [H264 3440x1440 30.0fps, hw-decode, shown=16 dropped=0] (load 32 ms, mean luma 13)",
+      "id": "1345100339",
+      "ms": 559,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1345100339.png",
+      "status": "ok",
+      "title": "Noire night",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Intel Inside' [240x240, 1 layers drawn, 1 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 120 ms, mean luma 178)",
+      "id": "1348061790",
+      "ms": 642,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1348061790.png",
+      "status": "ok",
+      "title": "Intel Inside",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Oblivion' [1920x1080, 9 layers drawn, 12 effects active, 3 particle systems / 2502 particles, 1 warnings, animated] (load 801 ms, mean luma 66)",
+      "id": "1372945451",
+      "ms": 1338,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1372945451.png",
+      "status": "ok",
+      "title": "Oblivion",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'City of Tarkov' [1920x1080, 29 layers drawn, 2 effects active, 28 particle systems / 638 particles, 0 warnings, animated] (load 353 ms, mean luma 62)",
+      "id": "1391074581",
+      "ms": 880,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1391074581.png",
+      "status": "ok",
+      "title": "City of Tarkov",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Cyberpunk / Synthwave - Space Station 1080p' [1920x1080, 13 layers drawn, 0 effects active, 12 particle systems / 113 particles, 1 warnings, animated] (load 92 ms, mean luma 75)",
+      "id": "1406075299",
+      "ms": 609,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1406075299.png",
+      "status": "ok",
+      "title": "Cyberpunk / Synthwave - Space Station 1080p",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Dual 1440p Space' [5120x1440, 4 layers drawn, 3 effects active, 2 particle systems / 0 particles, 0 warnings, animated] (load 309 ms, mean luma 38)",
+      "id": "1449131353",
+      "ms": 836,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1449131353.png",
+      "status": "ok",
+      "title": "Dual 1440p Space",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'lofi' [480x270, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 64 ms, mean luma 178)",
+      "id": "1457080639",
+      "ms": 595,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1457080639.png",
+      "status": "ok",
+      "title": "lofi",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'dark night' [1920x1080, 2 layers drawn, 0 effects active, 1 particle systems / 55 particles, 1 warnings, animated] (load 80 ms, mean luma 14)",
+      "id": "1468116360",
+      "ms": 610,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1468116360.png",
+      "status": "ok",
+      "title": "dark night",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Metro 2033' [2560x1440, 4 layers drawn, 2 effects active, 3 particle systems / 30 particles, 0 warnings, animated] (load 198 ms, mean luma 47)",
+      "id": "1507569038",
+      "ms": 743,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1507569038.png",
+      "status": "ok",
+      "title": "Metro 2033",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1528199405\\Bongo M - Rasputin2.mp4 [H264 640x360 30.0fps, hw-decode, shown=16 dropped=0] (load 141 ms, mean luma 247)",
+      "id": "1528199405",
+      "ms": 693,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1528199405.png",
+      "status": "ok",
+      "title": "Rasputin Bongo Cat",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Threadripper - The Reaper' [1920x1080, 4 layers drawn, 3 effects active, 3 particle systems / 7521 particles, 0 warnings, animated] (load 232 ms, mean luma 38)",
+      "id": "1530379357",
+      "ms": 785,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1530379357.png",
+      "status": "ok",
+      "title": "Threadripper - The Reaper",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Liquid Space' [3840x2160, 1 layers drawn, 2 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 396 ms, mean luma 91)",
+      "id": "1542058017",
+      "ms": 939,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1542058017.png",
+      "status": "ok",
+      "title": "Liquid Space",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Ouroboros [Audio Visualizer] - Chun Lo {Vertical Monitor Left Screen}' [2160x3840, 4 layers drawn, 4 effects active, 2 particle systems / 6 particles, 0 warnings, animated] (load 685 ms, mean luma 173)",
+      "id": "1592486520",
+      "ms": 1248,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1592486520.png",
+      "status": "ok",
+      "title": "Ouroboros [Audio Visualizer] - Chun Lo {Vertical Monitor Left Screen}",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Bloody Forest' [1920x1080, 1 layers drawn, 4 effects active, 0 particle systems / 0 particles, 1 warnings, animated] (load 150 ms, mean luma 12)",
+      "id": "1615728993",
+      "ms": 680,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1615728993.png",
+      "status": "ok",
+      "title": "Bloody Forest",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Cthulu rising' [1500x900, 5 layers drawn, 4 effects active, 4 particle systems / 213 particles, 0 warnings, animated] (load 182 ms, mean luma 90)",
+      "id": "1628324682",
+      "ms": 731,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1628324682.png",
+      "status": "ok",
+      "title": "Cthulu rising",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'End of Evangelion' [1920x1080, 2 layers drawn, 3 effects active, 1 particle systems / 1 particles, 1 warnings, animated] (load 172 ms, mean luma 61)",
+      "id": "1635624708",
+      "ms": 702,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1635624708.png",
+      "status": "ok",
+      "title": "End of Evangelion",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'AMD Lisa Su' [3840x2160, 7 layers drawn, 0 effects active, 2 particle systems / 52 particles, 0 warnings, animated] (load 304 ms, mean luma 72)",
+      "id": "1647585079",
+      "ms": 851,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1647585079.png",
+      "status": "ok",
+      "title": "AMD Lisa Su",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Cthulhu' [1920x1080, 3 layers drawn, 7 effects active, 2 particle systems / 149 particles, 0 warnings, animated] (load 273 ms, mean luma 95)",
+      "id": "1653368909",
+      "ms": 849,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1653368909.png",
+      "status": "ok",
+      "title": "Cthulhu",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Abstract Pondering' [2560x1440, 1 layers drawn, 3 effects active, 0 particle systems / 0 particles, 1 warnings, animated] (load 263 ms, mean luma 41)",
+      "id": "1667317972",
+      "ms": 827,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1667317972.png",
+      "status": "ok",
+      "title": "Abstract Pondering",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1699473614\\Tarkov - loading screen.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=0] (load 46 ms, mean luma 31)",
+      "id": "1699473614",
+      "ms": 591,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1699473614.png",
+      "status": "ok",
+      "title": "Escape from Tarkov - Loading Screen ©lolitstrent",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Astronaut - [Audio Responsive]' [2560x1440, 2 layers drawn, 7 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 340 ms, mean luma 28)",
+      "id": "1705122927",
+      "ms": 932,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1705122927.png",
+      "status": "ok",
+      "title": "Astronaut - [Audio Responsive]",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1723989510\\AMD (Lisa Su) U Got That ¦ FULL VERSION.mp4 [H264 1280x720 30.0fps, hw-decode, shown=16 dropped=0] (load 44 ms, mean luma 99)",
+      "id": "1723989510",
+      "ms": 579,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1723989510.png",
+      "status": "ok",
+      "title": "AMD (Lisa Su) U Got That ¦ FULL VERSION",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Cry Of Fear | Simon's Book' [3098x1742, 12 layers drawn, 0 effects active, 11 particle systems / 67 particles, 0 warnings, animated] (load 87 ms, mean luma 58)",
+      "id": "1726903235",
+      "ms": 639,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1726903235.png",
+      "status": "ok",
+      "title": "Cry Of Fear | Simon's Book",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'C'thulu For J.' [1920x1080, 5 layers drawn, 4 effects active, 4 particle systems / 83 particles, 0 warnings, animated] (load 282 ms, mean luma 26)",
+      "id": "1774018088",
+      "ms": 839,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1774018088.png",
+      "status": "ok",
+      "title": "C'thulu For J.",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Rain' [811x456, 3 layers drawn, 0 effects active, 2 particle systems / 148 particles, 0 warnings, animated] (load 89 ms, mean luma 24)",
+      "id": "1797896426",
+      "ms": 620,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1797896426.png",
+      "status": "ok",
+      "title": "Rain",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Red Smoke' [3440x1440, 11 layers drawn, 0 effects active, 10 particle systems / 290 particles, 0 warnings, animated] (load 110 ms, mean luma 17)",
+      "id": "1802948626",
+      "ms": 673,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1802948626.png",
+      "status": "ok",
+      "title": "Red Smoke",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'RainyRoom LoFi (Seat at the Bar)' [1920x1080, 7 layers drawn, 0 effects active, 6 particle systems / 1122 particles, 1 warnings, animated] (load 65 ms, mean luma 18)",
+      "id": "1810398147",
+      "ms": 598,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1810398147.png",
+      "status": "ok",
+      "title": "RainyRoom LoFi (Seat at the Bar)",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Ghost In The Shell' [3840x2160, 1 layers drawn, 3 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 518 ms, mean luma 95)",
+      "id": "1828218519",
+      "ms": 1075,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1828218519.png",
+      "status": "ok",
+      "title": "Ghost In The Shell",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1834322450\\Metal 4k.mp4 [H264 3840x2160 24.0fps, hw-decode, shown=13 dropped=0] (load 157 ms, mean luma 130)",
+      "id": "1834322450",
+      "ms": 706,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1834322450.png",
+      "status": "ok",
+      "title": "Metal 4k",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Cool Miku' [3000x1750, 1 layers drawn, 1 effects active, 0 particle systems / 0 particles, 1 warnings, animated] (load 161 ms, mean luma 29)",
+      "id": "1843676830",
+      "ms": 697,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1843676830.png",
+      "status": "ok",
+      "title": "Cool Miku",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Iron-Harvest-Wallpaper-PZM-7 \"Smialy\"' [3840x2160, 4 layers drawn, 0 effects active, 3 particle systems / 190 particles, 0 warnings, animated] (load 126 ms, mean luma 58)",
+      "id": "1892440178",
+      "ms": 690,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1892440178.png",
+      "status": "ok",
+      "title": "Iron-Harvest-Wallpaper-PZM-7 \"Smialy\"",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Deep Space Dual Screen' [7680x2160, 9 layers drawn, 6 effects active, 8 particle systems / 14 particles, 0 warnings, animated] (load 724 ms, mean luma 26)",
+      "id": "1932579816",
+      "ms": 1315,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1932579816.png",
+      "status": "ok",
+      "title": "Deep Space Dual Screen",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Ryzen Threadripper' [2560x1080, 5 layers drawn, 2 effects active, 1 particle systems / 2 particles, 0 warnings, animated] (load 255 ms, mean luma 53)",
+      "id": "1951919339",
+      "ms": 816,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1951919339.png",
+      "status": "ok",
+      "title": "Ryzen Threadripper",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\1959815611\\490ny.mp4 [H264 1920x1080 60.0fps, hw-decode, shown=31 dropped=0] (load 52 ms, mean luma 2)",
+      "id": "1959815611",
+      "ms": 587,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1959815611.png",
+      "status": "ok",
+      "title": "ASCII Agony Glitch (60 FPS)",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Marine Snow' [3376x6000, 2 layers drawn, 2 effects active, 1 particle systems / 38 particles, 0 warnings, animated] (load 508 ms, mean luma 143)",
+      "id": "1962982731",
+      "ms": 1063,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1962982731.png",
+      "status": "ok",
+      "title": "Marine Snow",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'EFT Denial' [3440x1440, 5 layers drawn, 2 effects active, 4 particle systems / 417 particles, 1 warnings, animated] (load 314 ms, mean luma 84)",
+      "id": "1963042962",
+      "ms": 855,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1963042962.png",
+      "status": "ok",
+      "title": "EFT Denial",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Black just Black....' [8192x8192, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, static] (load 220 ms, mean luma 0)",
+      "id": "1968857845",
+      "ms": 291,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1968857845.png",
+      "status": "ok",
+      "title": "Black just Black....",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'SCP Testing Chamber' [1920x1180, 6 layers drawn, 6 effects active, 4 particle systems / 14 particles, 5 warnings, animated] (load 346 ms, mean luma 87)",
+      "id": "1997879397",
+      "ms": 904,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1997879397.png",
+      "status": "ok",
+      "title": "SCP Testing Chamber",
+      "type": "scene"
+    },
+    {
+      "detail": "scene '[SCP] Containment Breach' [2560x1440, 4 layers drawn, 3 effects active, 3 particle systems / 18 particles, 1 warnings, animated] (load 406 ms, mean luma 72)",
+      "id": "2044797202",
+      "ms": 930,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2044797202.png",
+      "status": "ok",
+      "title": "[SCP] Containment Breach",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Blue nebula (2x 1080p)' [3840x1080, 37 layers drawn, 4 effects active, 36 particle systems / 25 particles, 0 warnings, animated] (load 207 ms, mean luma 51)",
+      "id": "2067506507",
+      "ms": 749,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2067506507.png",
+      "status": "ok",
+      "title": "Blue nebula (2x 1080p)",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Abstract Liquid Heavy Red' [3440x1440, 1 layers drawn, 1 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 132 ms, mean luma 66)",
+      "id": "2069043920",
+      "ms": 652,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2069043920.png",
+      "status": "ok",
+      "title": "Abstract Liquid Heavy Red",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Dieselpunk City' [1920x1031, 3 layers drawn, 11 effects active, 2 particle systems / 329 particles, 0 warnings, animated] (load 180 ms, mean luma 123)",
+      "id": "2084446889",
+      "ms": 716,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2084446889.png",
+      "status": "ok",
+      "title": "Dieselpunk City",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Dieselpunk gunbot' [640x361, 10 layers drawn, 7 effects active, 9 particle systems / 264 particles, 0 warnings, animated] (load 176 ms, mean luma 101)",
+      "id": "2085232961",
+      "ms": 695,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2085232961.png",
+      "status": "ok",
+      "title": "Dieselpunk gunbot",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Blue Space' [3840x1080, 4 layers drawn, 5 effects active, 3 particle systems / 0 particles, 1 warnings, animated] (load 204 ms, mean luma 60)",
+      "id": "2089556889",
+      "ms": 728,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2089556889.png",
+      "status": "ok",
+      "title": "Blue Space",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Destiny 2 Beyond Light' [3840x2160, 5 layers drawn, 1 effects active, 4 particle systems / 403 particles, 1 warnings, animated] (load 192 ms, mean luma 99)",
+      "id": "2134276902",
+      "ms": 716,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2134276902.png",
+      "status": "ok",
+      "title": "Destiny 2 Beyond Light",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Customisable Topographic Background' [3840x1080, 2 layers drawn, 6 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 362 ms, mean luma 10)",
+      "id": "2156479578",
+      "ms": 921,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2156479578.png",
+      "status": "ok",
+      "title": "Customisable Topographic Background",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Scream Bloody Gore' [3840x2160, 4 layers drawn, 2 effects active, 3 particle systems / 8 particles, 0 warnings, animated] (load 182 ms, mean luma 63)",
+      "id": "2172064460",
+      "ms": 707,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2172064460.png",
+      "status": "ok",
+      "title": "Scream Bloody Gore",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Re:Zero ep.15 (Requiem only version)' [2560x1440, 5 layers drawn, 2 effects active, 4 particle systems / 100 particles, 1 warnings, animated] (load 133 ms, mean luma 236)",
+      "id": "2192070972",
+      "ms": 660,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2192070972.png",
+      "status": "ok",
+      "title": "Re:Zero ep.15 (Requiem only version)",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Remote Bay Milky Way' [2560x1440, 2 layers drawn, 1 effects active, 1 particle systems / 0 particles, 1 warnings, animated] (load 100 ms, mean luma 49)",
+      "id": "2202187310",
+      "ms": 626,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2202187310.png",
+      "status": "ok",
+      "title": "Remote Bay Milky Way",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\2211790705\\Winter-Snow-Forest.mp4 [H264 1920x1200 30.0fps, hw-decode, shown=16 dropped=0] (load 33 ms, mean luma 50)",
+      "id": "2211790705",
+      "ms": 552,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2211790705.png",
+      "status": "ok",
+      "title": "Winter-Snow-Forest",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Cowboy Bebop' [3840x2160, 8 layers drawn, 1 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 218 ms, mean luma 54)",
+      "id": "2225496361",
+      "ms": 764,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2225496361.png",
+      "status": "ok",
+      "title": "Cowboy Bebop",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'COSMO 9031' [3840x2160, 11 layers drawn, 8 effects active, 9 particle systems / 12041 particles, 1 warnings, animated] (load 320 ms, mean luma 75)",
+      "id": "2292746477",
+      "ms": 868,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2292746477.png",
+      "status": "ok",
+      "title": "COSMO 9031",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Synthwave Sunny - Sunrise Digital [4K & HDR]' [3840x2160, 17 layers drawn, 11 effects active, 9 particle systems / 302 particles, 1 warnings, animated] (load 612 ms, mean luma 95)",
+      "id": "2337478732",
+      "ms": 1171,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2337478732.png",
+      "status": "ok",
+      "title": "Synthwave Sunny - Sunrise Digital [4K & HDR]",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Trauma Team (VHS)' [1920x1920, 5 layers drawn, 4 effects active, 0 particle systems / 0 particles, 1 warnings, animated] (load 215 ms, mean luma 121)",
+      "id": "2355602537",
+      "ms": 749,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2355602537.png",
+      "status": "ok",
+      "title": "Trauma Team (VHS)",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Blood Girl VHS' [2560x1600, 2 layers drawn, 2 effects active, 1 particle systems / 3 particles, 0 warnings, animated] (load 105 ms, mean luma 110)",
+      "id": "2357005040",
+      "ms": 628,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2357005040.png",
+      "status": "ok",
+      "title": "Blood Girl VHS",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Evangelion Nerv' [5120x2880, 21 layers drawn, 18 effects active, 0 particle systems / 0 particles, 2 warnings, animated] (load 102 ms, mean luma 20)",
+      "id": "2385178420",
+      "ms": 655,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2385178420.png",
+      "status": "ok",
+      "title": "Evangelion Nerv",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'The End of Evangelion' [2560x1440, 14 layers drawn, 9 effects active, 1 particle systems / 0 particles, 0 warnings, animated] (load 375 ms, mean luma 76)",
+      "id": "2394801832",
+      "ms": 922,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2394801832.png",
+      "status": "ok",
+      "title": "The End of Evangelion",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Cyberpunk - City' [2560x1440, 2 layers drawn, 19 effects active, 1 particle systems / 200 particles, 1 warnings, animated] (load 352 ms, mean luma 100)",
+      "id": "2398957148",
+      "ms": 923,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2398957148.png",
+      "status": "ok",
+      "title": "Cyberpunk - City",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'my bloody valentine - loveless' [2560x1440, 1 layers drawn, 2 effects active, 0 particle systems / 0 particles, 2 warnings, animated] (load 1892 ms, mean luma 156)",
+      "id": "2445865657",
+      "ms": 2485,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2445865657.png",
+      "status": "ok",
+      "title": "my bloody valentine - loveless",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Reze Dead' [3840x2160, 2 layers drawn, 0 effects active, 1 particle systems / 187 particles, 0 warnings, animated] (load 111 ms, mean luma 56)",
+      "id": "2523867390",
+      "ms": 658,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2523867390.png",
+      "status": "ok",
+      "title": "Reze Dead",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\2544742554\\vid.mp4 [H264 1920x1080 59.9fps, hw-decode, shown=31 dropped=0] (load 38 ms, mean luma 0)",
+      "id": "2544742554",
+      "ms": 575,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2544742554.png",
+      "status": "ok",
+      "title": "Escape from Tarkov GTA IV loading screen",
+      "type": "video"
+    },
+    {
+      "detail": "scene '蓝天白云海上航班-Blue sky and white clouds sea flight（试作190）' [3840x6000, 8 layers drawn, 6 effects active, 6 particle systems / 49 particles, 1 warnings, animated] (load 700 ms, mean luma 121)",
+      "id": "2553418404",
+      "ms": 1303,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2553418404.png",
+      "status": "ok",
+      "title": "蓝天白云海上航班-Blue sky and white clouds sea flight（试作190）",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Bloody Haze' [3840x2160, 18 layers drawn, 7 effects active, 17 particle systems / 899 particles, 1 warnings, animated] (load 282 ms, mean luma 183)",
+      "id": "2559267316",
+      "ms": 806,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2559267316.png",
+      "status": "ok",
+      "title": "Bloody Haze",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'horror house' [5120x1440, 6 layers drawn, 5 effects active, 5 particle systems / 92 particles, 0 warnings, animated] (load 224 ms, mean luma 38)",
+      "id": "2571369813",
+      "ms": 758,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2571369813.png",
+      "status": "ok",
+      "title": "horror house",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Blade Runner 2049' [3840x2160, 12 layers drawn, 7 effects active, 11 particle systems / 247 particles, 1 warnings, animated] (load 442 ms, mean luma 33)",
+      "id": "2583864570",
+      "ms": 983,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2583864570.png",
+      "status": "ok",
+      "title": "Blade Runner 2049",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Hotline Miami: The Last Moment' [1920x1080, 8 layers drawn, 18 effects active, 2 particle systems / 12 particles, 1 warnings, animated] (load 434 ms, mean luma 65)",
+      "id": "2587244631",
+      "ms": 966,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2587244631.png",
+      "status": "ok",
+      "title": "Hotline Miami: The Last Moment",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Colour Swirls' [3840x2160, 1 layers drawn, 1 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 33 ms, mean luma 0)",
+      "id": "2647619208",
+      "ms": 552,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2647619208.png",
+      "status": "ok",
+      "title": "Colour Swirls",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Cowboy Bebop' [1920x1080, 1 layers drawn, 4 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 259 ms, mean luma 27)",
+      "id": "2657040664",
+      "ms": 783,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2657040664.png",
+      "status": "ok",
+      "title": "Cowboy Bebop",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Break Of Dawn [Portrait 2K]' [1440x2560, 14 layers drawn, 8 effects active, 11 particle systems / 53 particles, 0 warnings, animated] (load 270 ms, mean luma 180)",
+      "id": "2666926907",
+      "ms": 804,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2666926907.png",
+      "status": "ok",
+      "title": "Break Of Dawn [Portrait 2K]",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Hyper Beast - Psycho Goreman Triptych [4K]' [3840x2160, 19 layers drawn, 18 effects active, 16 particle systems / 289 particles, 5 warnings, animated] (load 424 ms, mean luma 44)",
+      "id": "2683675669",
+      "ms": 968,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2683675669.png",
+      "status": "ok",
+      "title": "Hyper Beast - Psycho Goreman Triptych [4K]",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'LIQUID WALLPAPERS (4k)' [3840x2160, 1 layers drawn, 1 effects active, 0 particle systems / 0 particles, 3 warnings, animated] (load 342 ms, mean luma 14)",
+      "id": "2701000380",
+      "ms": 862,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2701000380.png",
+      "status": "ok",
+      "title": "LIQUID WALLPAPERS (4k)",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Starry Nebula Widescreen' [3840x1080, 7 layers drawn, 0 effects active, 6 particle systems / 51 particles, 0 warnings, animated] (load 90 ms, mean luma 55)",
+      "id": "2730940079",
+      "ms": 610,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2730940079.png",
+      "status": "ok",
+      "title": "Starry Nebula Widescreen",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Ghost in the Shell Floating Museum 4K' [3840x2160, 16 layers drawn, 8 effects active, 9 particle systems / 585 particles, 6 warnings, animated] (load 484 ms, mean luma 71)",
+      "id": "2736366855",
+      "ms": 1003,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2736366855.png",
+      "status": "ok",
+      "title": "Ghost in the Shell Floating Museum 4K",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Blue Nebula' [5120x1440, 3 layers drawn, 3 effects active, 2 particle systems / 2 particles, 0 warnings, animated] (load 143 ms, mean luma 39)",
+      "id": "2816552071",
+      "ms": 672,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2816552071.png",
+      "status": "ok",
+      "title": "Blue Nebula",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'A Mile Above [Portrait 4K]' [2160x3840, 16 layers drawn, 4 effects active, 11 particle systems / 439 particles, 1 warnings, animated] (load 348 ms, mean luma 101)",
+      "id": "2824338619",
+      "ms": 878,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2824338619.png",
+      "status": "ok",
+      "title": "A Mile Above [Portrait 4K]",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Umbrella Corp' [1920x1080, 5 layers drawn, 1 effects active, 2 particle systems / 84 particles, 1 warnings, animated] (load 117 ms, mean luma 206)",
+      "id": "2877089943",
+      "ms": 642,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2877089943.png",
+      "status": "ok",
+      "title": "Umbrella Corp",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'cyberpunk edgerunners' [3840x2160, 26 layers drawn, 5 effects active, 4 particle systems / 419 particles, 8 warnings, animated] (load 416 ms, mean luma 48)",
+      "id": "2885492021",
+      "ms": 964,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2885492021.png",
+      "status": "ok",
+      "title": "cyberpunk edgerunners",
+      "type": "scene"
+    },
+    {
+      "detail": "scene '4k OLED Acid' [3840x2160, 1 layers drawn, 2 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 266 ms, mean luma 51)",
+      "id": "2897106077",
+      "ms": 796,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2897106077.png",
+      "status": "ok",
+      "title": "4k OLED Acid",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Neon Genesis Evangelion Ayanami Rei' [1920x1080, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 3047 ms, mean luma 59)",
+      "id": "2902599836",
+      "ms": 3661,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2902599836.png",
+      "status": "ok",
+      "title": "Neon Genesis Evangelion Ayanami Rei",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Lain Iwakura (ASCII)' [1920x1080, 1 layers drawn, 2 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 160 ms, mean luma 18)",
+      "id": "2927222653",
+      "ms": 679,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2927222653.png",
+      "status": "ok",
+      "title": "Lain Iwakura (ASCII)",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\2937287727\\Winterforestroad2_short_v2_2000x2000.mp4 [H264 2000x2000 60.0fps, hw-decode, shown=31 dropped=1] (load 92 ms, mean luma 37)",
+      "id": "2937287727",
+      "ms": 622,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2937287727.png",
+      "status": "ok",
+      "title": "Winter forest road 2",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Neon Waterfall - Vaporwave' [3840x2160, 2 layers drawn, 4 effects active, 1 particle systems / 20 particles, 0 warnings, animated] (load 303 ms, mean luma 60)",
+      "id": "2940771066",
+      "ms": 836,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2940771066.png",
+      "status": "ok",
+      "title": "Neon Waterfall - Vaporwave",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Severed Steel' [3840x2160, 39 layers drawn, 38 effects active, 12 particle systems / 79 particles, 17 warnings, animated] (load 1029 ms, mean luma 117)",
+      "id": "2956847316",
+      "ms": 1578,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2956847316.png",
+      "status": "ok",
+      "title": "Severed Steel",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Black Hole 4' [3840x2160, 12 layers drawn, 16 effects active, 11 particle systems / 220 particles, 1 warnings, animated] (load 583 ms, mean luma 64)",
+      "id": "2976690775",
+      "ms": 1124,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2976690775.png",
+      "status": "ok",
+      "title": "Black Hole 4",
+      "type": "scene"
+    },
+    {
+      "detail": "scene '4K SCI-FI Black Hole' [3840x2160, 5 layers drawn, 3 effects active, 4 particle systems / 3 particles, 7 warnings, animated] (load 367 ms, mean luma 22)",
+      "id": "2981249186",
+      "ms": 900,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2981249186.png",
+      "status": "ok",
+      "title": "4K SCI-FI Black Hole",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Botanical' [1920x1080, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 635 ms, mean luma 18)",
+      "id": "2987840102",
+      "ms": 1221,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2987840102.png",
+      "status": "ok",
+      "title": "Botanical",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Cry Of Fear Dead On The Floor' [1920x1080, 1 layers drawn, 4 effects active, 0 particle systems / 0 particles, 3 warnings, animated] (load 240 ms, mean luma 12)",
+      "id": "3003254517",
+      "ms": 758,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3003254517.png",
+      "status": "ok",
+      "title": "Cry Of Fear Dead On The Floor",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Gargantua in Space 4K [Insterstellar]' [3840x2160, 2 layers drawn, 3 effects active, 1 particle systems / 29 particles, 0 warnings, animated] (load 251 ms, mean luma 46)",
+      "id": "3011126896",
+      "ms": 779,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3011126896.png",
+      "status": "ok",
+      "title": "Gargantua in Space 4K [Insterstellar]",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Viggen Wireframe w/ Clock' [2560x1440, 3 layers drawn, 0 effects active, 1 particle systems / 187 particles, 1 warnings, animated] (load 82 ms, mean luma 19)",
+      "id": "3043646453",
+      "ms": 595,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3043646453.png",
+      "status": "ok",
+      "title": "Viggen Wireframe w/ Clock",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'TREPANG2 - Ultra post-processing (HDR)' [3840x2160, 6 layers drawn, 2 effects active, 5 particle systems / 45 particles, 1 warnings, animated] (load 179 ms, mean luma 46)",
+      "id": "3115850209",
+      "ms": 703,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3115850209.png",
+      "status": "ok",
+      "title": "TREPANG2 - Ultra post-processing (HDR)",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Pixels' [1920x1080, 85 layers drawn, 5 effects active, 0 particle systems / 0 particles, 103 warnings, animated] (load 96 ms, mean luma 8)",
+      "id": "3122339805",
+      "ms": 630,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3122339805.png",
+      "status": "ok",
+      "title": "Pixels",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\3165018901\\Vmake-1708466152189.mp4 [H264 2560x1440 30.0fps, hw-decode, shown=16 dropped=0] (load 41 ms, mean luma 73)",
+      "id": "3165018901",
+      "ms": 561,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3165018901.png",
+      "status": "ok",
+      "title": "Rebzyyx - all i want is you HD 134",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'High Hope, Thunder and Oblivion | La Mort Clothing' [2160x3840, 47 layers drawn, 4 effects active, 0 particle systems / 0 particles, 2 warnings, animated] (load 362 ms, mean luma 111)",
+      "id": "3235632144",
+      "ms": 876,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3235632144.png",
+      "status": "ok",
+      "title": "High Hope, Thunder and Oblivion | La Mort Clothing",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Soldier at aurora' [1920x1080, 12 layers drawn, 6 effects active, 2 particle systems / 20 particles, 2 warnings, animated] (load 286 ms, mean luma 37)",
+      "id": "3240247979",
+      "ms": 836,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3240247979.png",
+      "status": "ok",
+      "title": "Soldier at aurora",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\3278968930\\palm trees in a strong wind.mp4 [H264 3840x2160 59.9fps, hw-decode, shown=31 dropped=2] (load 40 ms, mean luma 65)",
+      "id": "3278968930",
+      "ms": 574,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3278968930.png",
+      "status": "ok",
+      "title": "palm trees in a strong wind",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Lonely Cat: Audio visualizer , Clock , Chill , Multi language' [3840x2160, 79 layers drawn, 113 effects active, 42 particle systems / 779 particles, 61 warnings, animated] (load 600 ms, mean luma 47)",
+      "id": "3299228616",
+      "ms": 1169,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3299228616.png",
+      "status": "ok",
+      "title": "Lonely Cat: Audio visualizer , Clock , Chill , Multi language",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Aesthetic Glow' [900x600, 7 layers drawn, 4 effects active, 2 particle systems / 95 particles, 4 warnings, animated] (load 198 ms, mean luma 6)",
+      "id": "3343702363",
+      "ms": 727,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3343702363.png",
+      "status": "ok",
+      "title": "Aesthetic Glow",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Red Wings' has no drawable layers (1 skipped)",
+      "id": "3358966387",
+      "ms": 89,
+      "status": "error",
+      "title": "Red Wings",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'ASCII Flow 2.0 (+COLOR)' [3840x2160, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, static] (load 2290 ms, mean luma 21)",
+      "id": "3384583118",
+      "ms": 2320,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3384583118.png",
+      "status": "ok",
+      "title": "ASCII Flow 2.0 (+COLOR)",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Song So Mi / Cyberpunk 2077: Phantom Liberty' [3840x1620, 46 layers drawn, 15 effects active, 34 particle systems / 147 particles, 2 warnings, animated] (load 293 ms, mean luma 0)",
+      "id": "3385375282",
+      "ms": 902,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3385375282.png",
+      "status": "ok",
+      "title": "Song So Mi / Cyberpunk 2077: Phantom Liberty",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Astronaut Floating' [2160x3840, 8 layers drawn, 2 effects active, 6 particle systems / 137 particles, 0 warnings, animated] (load 251 ms, mean luma 146)",
+      "id": "3393038796",
+      "ms": 787,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3393038796.png",
+      "status": "ok",
+      "title": "Astronaut Floating",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Dream View. 2' [3840x2160, 24 layers drawn, 9 effects active, 4 particle systems / 82 particles, 10 warnings, animated] (load 496 ms, mean luma 99)",
+      "id": "3397664520",
+      "ms": 1045,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3397664520.png",
+      "status": "ok",
+      "title": "Dream View. 2",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\3410301330\\Vaporwave Tropical 4K.mp4 [H264 4096x2304 60.0fps, hw-decode, shown=31 dropped=0] (load 40 ms, mean luma 55)",
+      "id": "3410301330",
+      "ms": 568,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3410301330.png",
+      "status": "ok",
+      "title": "Vaporwave Tropical 4K",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Macbaconai 1' [3840x2160, 1 layers drawn, 1 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 197 ms, mean luma 42)",
+      "id": "3411850907",
+      "ms": 720,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3411850907.png",
+      "status": "ok",
+      "title": "Macbaconai 1",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Helldivers 2 - For Democracy' [1080x2090, 27 layers drawn, 0 effects active, 20 particle systems / 421 particles, 17 warnings, animated] (load 137 ms, mean luma 34)",
+      "id": "3413899500",
+      "ms": 658,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3413899500.png",
+      "status": "ok",
+      "title": "Helldivers 2 - For Democracy",
+      "type": "scene"
+    },
+    {
+      "detail": "scene '《逃离塔科夫》' [3840x2160, 5 layers drawn, 2 effects active, 0 particle systems / 0 particles, 1 warnings, animated] (load 376 ms, mean luma 51)",
+      "id": "3414756253",
+      "ms": 911,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3414756253.png",
+      "status": "ok",
+      "title": "《逃离塔科夫》",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'nature landscape with black sand beach' [3840x2160, 2 layers drawn, 3 effects active, 1 particle systems / 7 particles, 5 warnings, animated] (load 223 ms, mean luma 121)",
+      "id": "3417620731",
+      "ms": 761,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3417620731.png",
+      "status": "ok",
+      "title": "nature landscape with black sand beach",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\3421742444\\0001.mp4 [H264 1920x1080 50.0fps, hw-decode, shown=26 dropped=0] (load 61 ms, mean luma 14)",
+      "id": "3421742444",
+      "ms": 585,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3421742444.png",
+      "status": "ok",
+      "title": "Wireframe waves | Wallpaper",
+      "type": "video"
+    },
+    {
+      "detail": "scene '麻匪 波纹 16:9 16:10 21:9 32:9' has no drawable layers (3 skipped)",
+      "id": "3449595825",
+      "ms": 36,
+      "status": "error",
+      "title": "麻匪 波纹 16:9 16:10 21:9 32:9",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\3466567674\\Wavy Grass 4K60FPS.mp4 [H264 3840x2160 60.0fps, hw-decode, shown=30 dropped=0] (load 42 ms, mean luma 74)",
+      "id": "3466567674",
+      "ms": 586,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3466567674.png",
+      "status": "ok",
+      "title": "Wavy Grass 4K60FPS",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Glitched' [3840x2160, 19 layers drawn, 21 effects active, 0 particle systems / 0 particles, 8 warnings, animated] (load 414 ms, mean luma 0)",
+      "id": "3471552181",
+      "ms": 949,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3471552181.png",
+      "status": "ok",
+      "title": "Glitched",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Re:Zero | Natsuki Subaru' [1920x1080, 5 layers drawn, 9 effects active, 0 particle systems / 0 particles, 1 warnings, animated] (load 241 ms, mean luma 141)",
+      "id": "3505364038",
+      "ms": 780,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3505364038.png",
+      "status": "ok",
+      "title": "Re:Zero | Natsuki Subaru",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Wireframe F-14 (reactive)' [1920x1080, 1 layers drawn, 3 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 135 ms, mean luma 18)",
+      "id": "3521003583",
+      "ms": 656,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3521003583.png",
+      "status": "ok",
+      "title": "Wireframe F-14 (reactive)",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Red Sky Snow' [500x280, 1 layers drawn, 1 effects active, 0 particle systems / 0 particles, 1 warnings, animated] (load 90 ms, mean luma 36)",
+      "id": "3525225729",
+      "ms": 614,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3525225729.png",
+      "status": "ok",
+      "title": "Red Sky Snow",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Relaxing Sci-Fi LiminalSpace.' [3840x2160, 16 layers drawn, 9 effects active, 3 particle systems / 558 particles, 27 warnings, animated] (load 298 ms, mean luma 11)",
+      "id": "3562113589",
+      "ms": 826,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3562113589.png",
+      "status": "ok",
+      "title": "Relaxing Sci-Fi LiminalSpace.",
+      "type": "scene"
+    },
+    {
+      "detail": "scene '[Ghost of Tsushima]' [3840x2160, 5 layers drawn, 6 effects active, 3 particle systems / 69 particles, 11 warnings, animated] (load 534 ms, mean luma 26)",
+      "id": "3579005074",
+      "ms": 1124,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3579005074.png",
+      "status": "ok",
+      "title": "[Ghost of Tsushima]",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Escape From Tarkov - Release' [3840x2160, 5 layers drawn, 0 effects active, 4 particle systems / 45 particles, 0 warnings, animated] (load 413 ms, mean luma 57)",
+      "id": "3606151202",
+      "ms": 958,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3606151202.png",
+      "status": "ok",
+      "title": "Escape From Tarkov - Release",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'The NOexistenceN of you AND me - Ferris Wheel' [1920x1080, 1 layers drawn, 2 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 301 ms, mean luma 78)",
+      "id": "3618367327",
+      "ms": 849,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3618367327.png",
+      "status": "ok",
+      "title": "The NOexistenceN of you AND me - Ferris Wheel",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Low Orbit Solitude' [320x200, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 79 ms, mean luma 21)",
+      "id": "3625687102",
+      "ms": 635,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3625687102.png",
+      "status": "ok",
+      "title": "Low Orbit Solitude",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Pragmata Sketchbook OST - Title Screen / Menu Theme' [3840x2160, 21 layers drawn, 3 effects active, 20 particle systems / 619 particles, 1 warnings, animated] (load 316 ms, mean luma 44)",
+      "id": "3637938799",
+      "ms": 859,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3637938799.png",
+      "status": "ok",
+      "title": "Pragmata Sketchbook OST - Title Screen / Menu Theme",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Ember Hours - Portrait' [3840x6000, 29 layers drawn, 11 effects active, 3 particle systems / 9 particles, 16 warnings, animated] (load 373 ms, mean luma 12)",
+      "id": "3669800784",
+      "ms": 953,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3669800784.png",
+      "status": "ok",
+      "title": "Ember Hours - Portrait",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Graceful Defeat' [320x200, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 41 ms, mean luma 18)",
+      "id": "3672111720",
+      "ms": 576,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3672111720.png",
+      "status": "ok",
+      "title": "Graceful Defeat",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Medusa night sky / Nuclear Option 1440p' [3440x1440, 3 layers drawn, 1 effects active, 2 particle systems / 5 particles, 2 warnings, animated] (load 121 ms, mean luma 54)",
+      "id": "3701235825",
+      "ms": 657,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3701235825.png",
+      "status": "ok",
+      "title": "Medusa night sky / Nuclear Option 1440p",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Lost Landscape 3 | northway.' [3840x2160, 19 layers drawn, 11 effects active, 11 particle systems / 1048 particles, 15 warnings, animated] (load 525 ms, mean luma 74)",
+      "id": "3713073223",
+      "ms": 1067,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3713073223.png",
+      "status": "ok",
+      "title": "Lost Landscape 3 | northway.",
+      "type": "scene"
+    },
+    {
+      "detail": "scene '星云变换t001' [1920x1080, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, static] (load 56 ms, mean luma 96)",
+      "id": "833227004",
+      "ms": 87,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\833227004.png",
+      "status": "ok",
+      "title": "星云变换t001",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\877386570\\BF1 Wallpaper.mp4 [H264 3840x2160 60.2fps, hw-decode, shown=31 dropped=1] (load 57 ms, mean luma 60)",
+      "id": "877386570",
+      "ms": 613,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\877386570.png",
+      "status": "ok",
+      "title": "BF1: Dawn of War",
+      "type": "video"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\881423560\\AMD Ryzen.mp4 [H264 1920x1080 60.0fps, hw-decode, shown=31 dropped=0] (load 48 ms, mean luma 27)",
+      "id": "881423560",
+      "ms": 576,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\881423560.png",
+      "status": "ok",
+      "title": "AMD Ryzen",
+      "type": "video"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\914607822\\wallhaven-293156_1.mp4 [H264 3440x1440 30.0fps, hw-decode, shown=16 dropped=0] (load 48 ms, mean luma 50)",
+      "id": "914607822",
+      "ms": 590,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\914607822.png",
+      "status": "ok",
+      "title": "21:9 Space Loop 3440x1440 (Blue Version)",
+      "type": "video"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\workshop\\content\\431960\\972391472\\Rick Hentai (online-video-cutter.com).mp4 [H264 1920x1080 60.0fps, hw-decode, shown=31 dropped=0] (load 47 ms, mean luma 139)",
+      "id": "972391472",
+      "ms": 590,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\972391472.png",
+      "status": "ok",
+      "title": "Rick Hentai",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'dark blue galexy' [3840x2160, 1 layers drawn, 3 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 425 ms, mean luma 23)",
+      "id": "973101892",
+      "ms": 1008,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\973101892.png",
+      "status": "ok",
+      "title": "dark blue galexy",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Duck Walking' [1920x1080, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 188 ms, mean luma 68)",
+      "id": "1084199771",
+      "ms": 759,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1084199771.png",
+      "status": "ok",
+      "title": "Duck Walking",
+      "type": "scene"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1177716220\\Sequence 01.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=0] (load 17 ms, mean luma 63)",
+      "id": "1177716220",
+      "ms": 550,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1177716220.png",
+      "status": "ok",
+      "title": "H3H3 dance windows 10",
+      "type": "video"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1268450042\\giphy.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=0] (load 17 ms, mean luma 40)",
+      "id": "1268450042",
+      "ms": 545,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1268450042.png",
+      "status": "ok",
+      "title": "Multicolor Cube",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Neutron Star - Animated 4K Wallpaper' [3840x2160, 6 layers drawn, 4 effects active, 5 particle systems / 304 particles, 0 warnings, animated] (load 401 ms, mean luma 53)",
+      "id": "1311951951",
+      "ms": 945,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1311951951.png",
+      "status": "ok",
+      "title": "Neutron Star - Animated 4K Wallpaper",
+      "type": "scene"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1333614209\\Parking_Scene_Loop.mp4 [H264 3840x2160 30.0fps, hw-decode, shown=16 dropped=0] (load 28 ms, mean luma 60)",
+      "id": "1333614209",
+      "ms": 581,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1333614209.png",
+      "status": "ok",
+      "title": "Simon Stålenhag - Parking Scene Unreal",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Rick and Morty' [1920x1080, 5 layers drawn, 2 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 121 ms, mean luma 135)",
+      "id": "1352275596",
+      "ms": 663,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1352275596.png",
+      "status": "ok",
+      "title": "Rick and Morty",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'wow' [1920x1080, 1 layers drawn, 1 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 59 ms, mean luma 181)",
+      "id": "1358077976",
+      "ms": 600,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1358077976.png",
+      "status": "ok",
+      "title": "wow",
+      "type": "scene"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1381306341\\Best GachiF.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=0] (load 17 ms, mean luma 166)",
+      "id": "1381306341",
+      "ms": 555,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1381306341.png",
+      "status": "ok",
+      "title": "RIP Billy Herrington",
+      "type": "video"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1381511910\\Stranger Cats.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=0] (load 17 ms, mean luma 80)",
+      "id": "1381511910",
+      "ms": 555,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1381511910.png",
+      "status": "ok",
+      "title": "Stranger Cats",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'moon' [4608x2592, 7 layers drawn, 0 effects active, 6 particle systems / 142 particles, 0 warnings, animated] (load 144 ms, mean luma 61)",
+      "id": "1389502935",
+      "ms": 699,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1389502935.png",
+      "status": "ok",
+      "title": "moon",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'trip to india' [3920x2204, 1 layers drawn, 2 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 225 ms, mean luma 111)",
+      "id": "1395453288",
+      "ms": 780,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1395453288.png",
+      "status": "ok",
+      "title": "trip to india",
+      "type": "scene"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1433660601\\elmos gonna dance.mp4 [H264 1920x1080 20.0fps, hw-decode, shown=13 dropped=0] (load 21 ms, mean luma 12)",
+      "id": "1433660601",
+      "ms": 553,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1433660601.png",
+      "status": "ok",
+      "title": "Elmo's gonna dance for the motherland🇷🇺",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'humidifier' [7680x4320, 3 layers drawn, 0 effects active, 2 particle systems / 4 particles, 0 warnings, animated] (load 257 ms, mean luma 178)",
+      "id": "1441669946",
+      "ms": 821,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1441669946.png",
+      "status": "ok",
+      "title": "humidifier",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'B-side II' [3840x2160, 1 layers drawn, 2 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 204 ms, mean luma 53)",
+      "id": "1443750775",
+      "ms": 741,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1443750775.png",
+      "status": "ok",
+      "title": "B-side II",
+      "type": "scene"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1461643568\\Tom and Jerry WW2 Meme - Nazi Germany vs Soviet Union (Eastern Front).mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=0] (load 22 ms, mean luma 113)",
+      "id": "1461643568",
+      "ms": 546,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1461643568.png",
+      "status": "ok",
+      "title": "Tom and Jerry WW2 Meme - Nazi Germany vs Soviet Union (Eastern Front)",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Into The Woods' [3840x2160, 122 layers drawn, 1 effects active, 121 particle systems / 422 particles, 0 warnings, animated] (load 175 ms, mean luma 53)",
+      "id": "1487388360",
+      "ms": 705,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1487388360.png",
+      "status": "ok",
+      "title": "Into The Woods",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'sign of trail' [4032x2268, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, static] (load 82 ms, mean luma 141)",
+      "id": "1526793518",
+      "ms": 117,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1526793518.png",
+      "status": "ok",
+      "title": "sign of trail",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Red Nebula' [3840x2160, 8 layers drawn, 2 effects active, 7 particle systems / 31 particles, 0 warnings, animated] (load 105 ms, mean luma 57)",
+      "id": "1530129560",
+      "ms": 628,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1530129560.png",
+      "status": "ok",
+      "title": "Red Nebula",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Rodeon Green Movement' [3840x2160, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, static] (load 17 ms, mean luma 9)",
+      "id": "1540756059",
+      "ms": 546,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1540756059.png",
+      "status": "ok",
+      "title": "Rodeon Green Movement",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'E36 Lights Audio Visualizer 4K HDR' [3840x2160, 17 layers drawn, 6 effects active, 9 particle systems / 234 particles, 0 warnings, animated] (load 414 ms, mean luma 70)",
+      "id": "1548257876",
+      "ms": 966,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1548257876.png",
+      "status": "ok",
+      "title": "E36 Lights Audio Visualizer 4K HDR",
+      "type": "scene"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1582641329\\BLADE RUNNER STATC LOOP.mp4 [M4S2 3840x2160 24.0fps, hw-decode, shown=13 dropped=0] (load 54 ms, mean luma 38)",
+      "id": "1582641329",
+      "ms": 580,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1582641329.png",
+      "status": "ok",
+      "title": "[4K] Blade Runner ブレードランナー",
+      "type": "video"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\1607607917\\aye.mp4 [H264 480x360 30.0fps, hw-decode, shown=16 dropped=0] (load 12 ms, mean luma 147)",
+      "id": "1607607917",
+      "ms": 530,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1607607917.png",
+      "status": "ok",
+      "title": "Water Ice Salt Aye",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Thanos 4K' [3840x2160, 2 layers drawn, 7 effects active, 1 particle systems / 36 particles, 0 warnings, animated] (load 259 ms, mean luma 118)",
+      "id": "1616704944",
+      "ms": 791,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1616704944.png",
+      "status": "ok",
+      "title": "Thanos 4K",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Blue Screen' [3840x2160, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, static] (load 23 ms, mean luma 106)",
+      "id": "1663766954",
+      "ms": 40,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1663766954.png",
+      "status": "ok",
+      "title": "Blue Screen",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Rainy GTR' [6982x3840, 2 layers drawn, 5 effects active, 1 particle systems / 374 particles, 0 warnings, animated] (load 365 ms, mean luma 40)",
+      "id": "1756661239",
+      "ms": 917,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1756661239.png",
+      "status": "ok",
+      "title": "Rainy GTR",
+      "type": "scene"
+    },
+    {
+      "detail": "scene '2Pac Audio Visualizer (with Clock)' [3840x2160, 14 layers drawn, 13 effects active, 2 particle systems / 150 particles, 1 warnings, animated] (load 119 ms, mean luma 120)",
+      "id": "1932197851",
+      "ms": 637,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1932197851.png",
+      "status": "ok",
+      "title": "2Pac Audio Visualizer (with Clock)",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Ocean Blue' [3840x2160, 1 layers drawn, 1 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 88 ms, mean luma 70)",
+      "id": "1962076528",
+      "ms": 613,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\1962076528.png",
+      "status": "ok",
+      "title": "Ocean Blue",
+      "type": "scene"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\2048218531\\Glitch-windows-1.mp4 [H264 3840x2160 60.0fps, hw-decode, shown=20 dropped=0] (load 93 ms, mean luma 5)",
+      "id": "2048218531",
+      "ms": 756,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2048218531.png",
+      "status": "ok",
+      "title": "[4K] /// DYNAMIC WINDOWS GLITCH",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Hollow Knight by Thibaud @ 4K' [3840x2160, 17 layers drawn, 21 effects active, 6 particle systems / 160 particles, 1 warnings, animated] (load 663 ms, mean luma 62)",
+      "id": "2083162856",
+      "ms": 1267,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2083162856.png",
+      "status": "ok",
+      "title": "Hollow Knight by Thibaud @ 4K",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Rick and Morty - Parallel Universe 4k' [3840x2160, 19 layers drawn, 17 effects active, 14 particle systems / 230 particles, 1 warnings, animated] (load 374 ms, mean luma 57)",
+      "id": "2366456492",
+      "ms": 954,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\2366456492.png",
+      "status": "ok",
+      "title": "Rick and Morty - Parallel Universe 4k",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Mac Baconai 4' [3840x2160, 1 layers drawn, 1 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 160 ms, mean luma 46)",
+      "id": "3416218046",
+      "ms": 684,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\3416218046.png",
+      "status": "ok",
+      "title": "Mac Baconai 4",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Jake' has no drawable layers (1 skipped)",
+      "id": "764162681",
+      "ms": 15,
+      "status": "error",
+      "title": "Jake",
+      "type": "scene"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\828722349\\switzerland_alps_mountains_night_beautiful_landscape_windy_1920x1080.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=0] (load 13 ms, mean luma 47)",
+      "id": "828722349",
+      "ms": 534,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\828722349.png",
+      "status": "ok",
+      "title": "Alps Mountains - Windy & Snowing",
+      "type": "video"
+    },
+    {
+      "detail": "video G:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\944245811\\waveloop6_1.mp4 [H264 1920x1080 30.0fps, hw-decode, shown=16 dropped=2] (load 113 ms, mean luma 59)",
+      "id": "944245811",
+      "ms": 645,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\944245811.png",
+      "status": "ok",
+      "title": "Wave Cinemagraph Perfect Loop 1",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Fractured Lights (4K)' [3840x2160, 2 layers drawn, 4 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 111 ms, mean luma 0)",
+      "id": "950724797",
+      "ms": 642,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\950724797.png",
+      "status": "ok",
+      "title": "Fractured Lights (4K)",
+      "type": "scene"
+    },
+    {
+      "detail": "video D:\\Steam Library\\steamapps\\common\\wallpaper_engine\\projects\\myprojects\\echo--ii--meat_m\\echo--ii--meat_machine#touchdesigner #industrial #metal @touchdesigner visuals by memusic by me.mp4 [H264 1276x718 30.0fps, hw-decode, shown=16 dropped=0] (load 40 ms, mean luma 23)",
+      "id": "echo--ii--meat_m",
+      "ms": 565,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\echo--ii--meat_m.png",
+      "status": "ok",
+      "title": "Cyberpsychosis",
+      "type": "video"
+    },
+    {
+      "detail": "scene 'Arsenal' has no drawable layers (3 skipped)",
+      "id": "arsenal",
+      "ms": 76,
+      "status": "error",
+      "title": "Arsenal",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Audiophile' has no drawable layers (4 skipped)",
+      "id": "audiophile",
+      "ms": 3,
+      "status": "error",
+      "title": "Audiophile",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Beach' [1920x1080, 3 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, static] (load 49 ms, mean luma 122)",
+      "id": "beach",
+      "ms": 73,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\beach.png",
+      "status": "ok",
+      "title": "Beach",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Deep Space' [1920x1080, 2 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, static] (load 48 ms, mean luma 81)",
+      "id": "deep_space",
+      "ms": 66,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\deep_space.png",
+      "status": "ok",
+      "title": "Deep Space",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Demon Core' [1920x1080, 1 layers drawn, 0 effects active, 1 particle systems / 5 particles, 3 warnings, animated] (load 27 ms, mean luma 178)",
+      "id": "demon_core",
+      "ms": 546,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\demon_core.png",
+      "status": "ok",
+      "title": "Demon Core",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Dino Run' [343x193, 6 layers drawn, 6 effects active, 0 particle systems / 0 particles, 4 warnings, animated] (load 267 ms, mean luma 100)",
+      "id": "dino_run",
+      "ms": 794,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\dino_run.png",
+      "status": "ok",
+      "title": "Dino Run",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'DNA Fragment' [1920x1080, 1 layers drawn, 0 effects active, 1 particle systems / 2 particles, 5 warnings, animated] (load 26 ms, mean luma 0)",
+      "id": "dna_fragment",
+      "ms": 545,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\dna_fragment.png",
+      "status": "ok",
+      "title": "DNA Fragment",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Eagle Flag' [2200x1080, 1 layers drawn, 0 effects active, 0 particle systems / 0 particles, 0 warnings, static] (load 20 ms, mean luma 87)",
+      "id": "eagleflag",
+      "ms": 36,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\eagleflag.png",
+      "status": "ok",
+      "title": "Eagle Flag",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Fantastic Car' has no drawable layers (4 skipped)",
+      "id": "fantasticcar",
+      "ms": 13,
+      "status": "error",
+      "title": "Fantastic Car",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Neon Sunset' [1920x1080, 1 layers drawn, 1 effects active, 1 particle systems / 993 particles, 2 warnings, animated] (load 68 ms, mean luma 0)",
+      "id": "neon_sunset",
+      "ms": 584,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\neon_sunset.png",
+      "status": "ok",
+      "title": "Neon Sunset",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Razer Bedroom' [3840x2160, 17 layers drawn, 14 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 180 ms, mean luma 20)",
+      "id": "razer_bedroom",
+      "ms": 704,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\razer_bedroom.png",
+      "status": "ok",
+      "title": "Razer Bedroom",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Razer Vortex' [3840x2160, 3 layers drawn, 3 effects active, 0 particle systems / 0 particles, 0 warnings, animated] (load 225 ms, mean luma 21)",
+      "id": "razer_vortex",
+      "ms": 747,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\razer_vortex.png",
+      "status": "ok",
+      "title": "Razer Vortex",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Retro' [2520x1080, 2 layers drawn, 0 effects active, 0 particle systems / 0 particles, 1 warnings, static] (load 31 ms, mean luma 13)",
+      "id": "retro",
+      "ms": 44,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\retro.png",
+      "status": "ok",
+      "title": "Retro",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Ricepod' [1920x1080, 1 layers drawn, 0 effects active, 1 particle systems / 30 particles, 6 warnings, animated] (load 30 ms, mean luma 0)",
+      "id": "ricepod",
+      "ms": 540,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\ricepod.png",
+      "status": "ok",
+      "title": "Ricepod",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Shimmering Particles' [5760x1080, 1 layers drawn, 0 effects active, 1 particle systems / 200 particles, 1 warnings, animated] (load 49 ms, mean luma 254)",
+      "id": "shimmering_particles",
+      "ms": 570,
+      "png": "C:/Users/12392/AppData/Local/Temp/lw-smoke-s4\\shimmering_particles.png",
+      "status": "ok",
+      "title": "Shimmering Particles",
+      "type": "scene"
+    },
+    {
+      "detail": "scene 'Techno' has no drawable layers (4 skipped)",
+      "id": "techno",
+      "ms": 4,
+      "status": "error",
+      "title": "Techno",
+      "type": "scene"
+    }
+  ],
+  "tested": 192
+}
