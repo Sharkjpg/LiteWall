@@ -3,8 +3,12 @@ use std::{cell::RefCell, collections::HashMap};
 
 pub const LOAD: u32 = WM_APP + 3;
 pub const NAME: i32 = 117;
-pub const WIDTH: i32 = 194;
-pub const ROW: u32 = 132;
+/// The library shows a GRID x GRID page of tiles.
+pub const GRID: usize = 5;
+pub const WIDTH: i32 = 164;
+pub const ROW: u32 = 116;
+/// Where the right-hand settings panel starts (the gallery is 15px in from the left).
+pub const PANEL_X: i32 = 15 + WIDTH * GRID as i32 + 23;
 pub fn grade_color(g: usize, text: bool) -> COLORREF {
     if text && dark() {
         return rgb(match g {
@@ -113,7 +117,7 @@ pub unsafe fn draw(d: &DRAWITEMSTRUCT) {
         fill(dc, r, if selected { solid() } else { panel() });
         let x = r.left + 4;
         let y = r.top + 4;
-        let (w, h) = (r.right - x - 4, 84);
+        let (w, h) = (r.right - x - 4, ROW as i32 - 48);
         let photo = RECT {
             left: x,
             top: y,

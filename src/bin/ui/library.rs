@@ -67,7 +67,8 @@ pub fn regrade(entries: &mut [Entry]) -> bool {
     changed
 }
 
-/// Grade the next batch of unchecked items in a hidden low-priority process.
+/// Grade every unchecked item in a hidden low-priority process that keeps going after
+/// the UI closes (it runs short batches itself).
 pub fn check_in_background() -> Option<std::process::Child> {
     let exe = std::env::current_exe().ok()?;
     let mut cmd = std::process::Command::new(exe.with_file_name(if cfg!(windows) {
@@ -81,7 +82,7 @@ pub fn check_in_background() -> Option<std::process::Child> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    cmd.args(["compat", "--missing", "--background"])
+    cmd.args(["compat", "--until-done"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

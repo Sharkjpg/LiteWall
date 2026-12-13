@@ -18,7 +18,7 @@ USAGE:
   litewall start | stop            start / stop the background daemon
   litewall snapshot <monitor> <out.png>
   litewall presets [--type video|scene|web|application] [--json]   Wallpaper Engine presets
-  litewall compat [--missing] [--background] [--json]   grade every wallpaper green/yellow/red
+  litewall compat [--missing] [--background] [--json] [--until-done]   grade every wallpaper green/yellow/red
   litewall shaders                 compile every stock WE effect, report coverage
   litewall smoke [--count N | --all | --ids a,b] [--type video|scene|preset] [--settle SECS] [--out DIR]   headless preset smoke test
 
@@ -36,7 +36,7 @@ USAGE:
   litewall start | stop            start / stop the background daemon
   litewall snapshot <monitor> <out.png>
   litewall presets [--type video|scene|web|application] [--json]   Wallpaper Engine presets
-  litewall compat [--missing] [--background] [--json]   grade every wallpaper green/yellow/red
+  litewall compat [--missing] [--background] [--json] [--until-done]   grade every wallpaper green/yellow/red
   litewall shaders                 compile every stock WE effect, report coverage
   litewall smoke [--count N | --all | --ids a,b] [--type video|scene|preset] [--settle SECS] [--out DIR]   headless preset smoke test
 
@@ -324,14 +324,44 @@ fn run(args: &[String]) -> Result<i32, String> {
             println!("shader coverage: {ok}/{} stock effects compile", r.len());
             Ok(0)
         }
+        "compat" if has("--until-done") => {
+            // Runs short background batches, each in a fresh process, until every
+            // wallpaper is graded. Outlives the UI so closing it never loses progress.
+            // A second supervisor waits for the first, then finds little or nothing left.
+            let _guard = lock("LiteWallCompatSupervisor", true)?;
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let mut left = litewall::compat::pending();
+            while left > 0 {
+                let mut cmd = std::process::Command::new(&exe);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    cmd.creation_flags(CREATE_NO_WINDOW);
+                }
+                cmd.args(["compat", "--missing", "--background", "--wait"])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .map_err(|e| e.to_string())?;
+                let now = litewall::compat::pending();
+                if now >= left {
+                    break; // no progress: stop rather than loop
+                }
+                left = now;
+            }
+            Ok(0)
+        }
         "compat" => {
             let background = has("--background");
             // One check at a time; the UI may ask again while one is running.
-            let _guard = match compat_lock(background) {
+            let _guard = match lock("LiteWallCompatCheck", has("--wait")) {
                 Ok(g) => g,
                 Err(_) if background => return Ok(0),
                 Err(e) => return Err(e),
             };
+            compat_setup(background);
             let quiet = background || has("--json");
             let r =
                 litewall::compat::check(has("--missing"), background.then_some(25), |item, v| {
@@ -376,50 +406,40 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
 }
 
-/// Single-instance guard for `compat`; `background` also lowers this process's priority.
+/// Named single-instance lock; `wait` blocks until the holder exits instead of failing.
 #[cfg(windows)]
-fn compat_lock(background: bool) -> Result<impl Drop, String> {
-    use windows::core::w;
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+fn lock(name: &str, wait: bool) -> Result<impl Drop, String> {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{
-        CreateMutexW, GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS,
+        CreateMutexW, ReleaseMutex, WaitForSingleObject, INFINITE,
     };
     struct Guard(HANDLE);
     impl Drop for Guard {
         fn drop(&mut self) {
             unsafe {
+                let _ = ReleaseMutex(self.0);
                 let _ = CloseHandle(self.0);
             }
         }
     }
-    let h = unsafe { CreateMutexW(None, true, w!(r"Local\LiteWallCompatCheck")) }
+    let h = unsafe { CreateMutexW(None, false, &HSTRING::from(format!(r"Local\{name}"))) }
         .map_err(|e| e.to_string())?;
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+    let r = unsafe { WaitForSingleObject(h, if wait { INFINITE } else { 0 }) };
+    if r != WAIT_OBJECT_0 && r != WAIT_ABANDONED {
         unsafe {
             let _ = CloseHandle(h);
         }
         return Err("a compatibility check is already running".into());
     }
-    if background {
-        unsafe {
-            let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
-        }
-    }
-    unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(
-            None,
-            windows::Win32::System::Com::COINIT_MULTITHREADED,
-        );
-    }
     Ok(Guard(h))
 }
 
 #[cfg(not(windows))]
-fn compat_lock(background: bool) -> Result<impl Drop, String> {
+fn lock(name: &str, wait: bool) -> Result<impl Drop, String> {
     use std::os::fd::AsRawFd;
     extern "C" {
         fn flock(fd: i32, op: i32) -> i32;
-        fn nice(inc: i32) -> i32;
     }
     const LOCK_EX: i32 = 2;
     const LOCK_NB: i32 = 4;
@@ -428,22 +448,45 @@ fn compat_lock(background: bool) -> Result<impl Drop, String> {
     impl Drop for Guard {
         fn drop(&mut self) {}
     }
-    let path = std::path::PathBuf::from(litewall::ipc::pipe_name()).with_extension("compat.lock");
+    let path =
+        std::path::PathBuf::from(litewall::ipc::pipe_name()).with_extension(format!("{name}.lock"));
     let f = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    if unsafe { flock(f.as_raw_fd(), LOCK_EX | LOCK_NB) } != 0 {
+    let op = if wait { LOCK_EX } else { LOCK_EX | LOCK_NB };
+    if unsafe { flock(f.as_raw_fd(), op) } != 0 {
         return Err("a compatibility check is already running".into());
     }
+    Ok(Guard(f))
+}
+
+/// `background` lowers this process's priority so checks never compete with the desktop.
+fn compat_setup(background: bool) {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS,
+        };
+        if background {
+            let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+        }
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        );
+    }
+    #[cfg(not(windows))]
     if background {
+        extern "C" {
+            fn nice(inc: i32) -> i32;
+        }
         unsafe {
             nice(10);
         }
     }
-    Ok(Guard(f))
 }
 
 fn main() {

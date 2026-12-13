@@ -6,8 +6,9 @@
 //!
 //! Web/application/missing-dependency items are graded statically. Everything else is
 //! graded by actually loading it on an offscreen device (`litewall compat`); results are
-//! cached next to config.json and keyed by a stamp of the files involved, so an update to
-//! a wallpaper or to LiteWall triggers a re-check.
+//! cached next to config.json and keyed by a stamp of the files involved, so an updated
+//! wallpaper is re-checked. The cache also records the LiteWall version that wrote it; any
+//! other version discards every grade, so an update re-checks the whole library once.
 
 use crate::config::{Config, Fit};
 use crate::content::DrawTarget;
@@ -97,11 +98,7 @@ fn mtime(p: &Path) -> String {
 }
 
 fn preset_stamp(p: &Preset, idx: &Index, depth: u32) -> String {
-    let mut s = format!(
-        "{}|{}",
-        env!("CARGO_PKG_VERSION"),
-        mtime(&p.dir.join("project.json"))
-    );
+    let mut s = mtime(&p.dir.join("project.json"));
     if let Some(f) = p.entry_path() {
         s += &format!("|{}", mtime(&f));
     }
@@ -249,7 +246,7 @@ pub fn file_item(path: &Path) -> Option<Item> {
     Some(Item {
         spec: path.to_string_lossy().into_owned(),
         title: path.file_name()?.to_string_lossy().into_owned(),
-        stamp: format!("{}|{}", env!("CARGO_PKG_VERSION"), mtime(&path)),
+        stamp: mtime(&path),
         kind: "file".into(),
         preview: Some(path.clone()),
         fixed: None,
@@ -354,6 +351,9 @@ fn clean_error(e: &str) -> String {
     e.chars().take(160).collect()
 }
 
+/// Grades written by another LiteWall version are not trusted.
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[derive(Default)]
 pub struct Cache {
     entries: Map<String, Value>,
@@ -364,6 +364,7 @@ impl Cache {
         let entries = std::fs::read(cache_path())
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .filter(|v| v["app"].as_str() == Some(APP_VERSION))
             .and_then(|v| v.get("entries").and_then(|e| e.as_object()).cloned())
             .unwrap_or_default();
         Cache { entries }
@@ -404,11 +405,22 @@ impl Cache {
             let _ = std::fs::create_dir_all(dir);
         }
         let tmp = path.with_extension("json.tmp");
-        let body = serde_json::to_vec_pretty(&json!({"version": 1, "entries": self.entries}))
-            .map_err(|e| e.to_string())?;
+        let body = serde_json::to_vec_pretty(
+            &json!({"version": 2, "app": APP_VERSION, "entries": self.entries}),
+        )
+        .map_err(|e| e.to_string())?;
         std::fs::write(&tmp, body).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
     }
+}
+
+/// How many items still need a GPU check.
+pub fn pending() -> usize {
+    let cache = Cache::load();
+    items(&Config::load())
+        .iter()
+        .filter(|i| i.fixed.is_none() && cache.get(i).is_none())
+        .count()
 }
 
 /// Load one wallpaper offscreen, advance it briefly and draw one frame.

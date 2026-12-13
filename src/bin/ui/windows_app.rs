@@ -116,14 +116,14 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         }
         WM_ERASEBKGND => {
             let dc = HDC(wp.0 as _);
+            let mut client = RECT::default();
+            let _ = GetClientRect(h, &mut client);
             SetDCBrushColor(dc, paper());
             FillRect(
                 dc,
                 &RECT {
-                    left: 0,
-                    top: 0,
-                    right: 620,
-                    bottom: 700,
+                    right: PANEL_X,
+                    ..client
                 },
                 HBRUSH(GetStockObject(DC_BRUSH).0),
             );
@@ -131,10 +131,8 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             FillRect(
                 dc,
                 &RECT {
-                    left: 620,
-                    top: 0,
-                    right: 1100,
-                    bottom: 700,
+                    left: PANEL_X,
+                    ..client
                 },
                 HBRUSH(GetStockObject(DC_BRUSH).0),
             );
@@ -280,13 +278,16 @@ impl Window {
             )
         };
 
+        // Gallery size, the list's right edge, the right-hand column and the area below.
+        let (gw, gh) = (WIDTH * GRID as i32, ROW as i32 * GRID as i32);
+        let (end, rx, by) = (15 + gw, PANEL_X + 24, 65 + gh);
         control(TITLE, "STATIC", "LiteWall", 20, 15, 120, 40, 0)?;
         control(120, "STATIC", "Library", 150, 23, 94, 28, 0)?;
         control(
             STATS,
             "STATIC",
             "",
-            228,
+            end - 369,
             26,
             236,
             23,
@@ -298,8 +299,8 @@ impl Window {
             "",
             15,
             65,
-            WIDTH * 3,
-            ROW as i32 * 3,
+            gw,
+            gh,
             (LBS_MULTICOLUMN
                 | LBS_NOTIFY
                 | LBS_OWNERDRAWFIXED
@@ -311,26 +312,35 @@ impl Window {
         let button = |id, s: &str, x, y, width| {
             control(id, "BUTTON", s, x, y, width, 36, BS_OWNERDRAW as u32)
         };
-        button(BACK, "Prev", 478, 17, 55)?;
-        button(FORWARD, "Next", 540, 17, 55)?;
-        control(SUMMARY, "STATIC", "Playlist", 20, 495, 326, 27, SS_NOPREFIX)?;
-        button(ADD, "+ Add selected", 352, 489, 146)?;
-        button(RESET, "Reset", 508, 489, 87)?;
-        combo(ORDER, 20, 535, 148)?;
-        combo(EVERY, 178, 535, 125)?;
-        button(START, "Start playlist", 315, 534, 183)?;
-        button(STOP, "Stop", 508, 534, 87)?;
-        button(PLAY, "Pause", 20, 586, 98)?;
-        button(CLEAR, "Clear", 128, 586, 90)?;
-        control(121, "STATIC", "Close when idle", 348, 594, 123, 23, 0)?;
-        combo(IDLE, 476, 587, 119)?;
+        button(BACK, "Prev", end - 119, 17, 55)?;
+        button(FORWARD, "Next", end - 57, 17, 55)?;
+        control(
+            SUMMARY,
+            "STATIC",
+            "Playlist",
+            20,
+            by + 34,
+            326,
+            27,
+            SS_NOPREFIX,
+        )?;
+        button(ADD, "+ Add selected", 352, by + 28, 146)?;
+        button(RESET, "Reset", 508, by + 28, 87)?;
+        combo(ORDER, 20, by + 74, 148)?;
+        combo(EVERY, 178, by + 74, 125)?;
+        button(START, "Start playlist", 315, by + 73, 183)?;
+        button(STOP, "Stop", 508, by + 73, 87)?;
+        button(PLAY, "Pause", 20, by + 125, 98)?;
+        button(CLEAR, "Clear", 128, by + 125, 90)?;
+        control(121, "STATIC", "Close when idle", 348, by + 133, 123, 23, 0)?;
+        combo(IDLE, 476, by + 126, 119)?;
         control(
             INFO,
             "STATIC",
             "Connecting...",
             20,
-            635,
-            575,
+            by + 174,
+            gw - 7,
             43,
             SS_NOPREFIX,
         )?;
@@ -338,8 +348,8 @@ impl Window {
             CURRENT,
             "STATIC",
             "",
-            644,
-            591,
+            rx,
+            by + 130,
             284,
             22,
             SS_NOPREFIX | SS_PATHELLIPSIS,
@@ -348,7 +358,7 @@ impl Window {
             NAME,
             "STATIC",
             "Loading library...",
-            644,
+            rx,
             22,
             284,
             29,
@@ -358,24 +368,24 @@ impl Window {
             PREVIEW,
             "STATIC",
             "",
-            644,
+            rx,
             59,
             284,
             224,
             SS_BITMAP | SS_CENTERIMAGE,
         )?;
-        control(COMPAT, "STATIC", "", 644, 291, 284, 64, SS_NOPREFIX)?;
-        label("Display", 644, 358, 280)?;
-        combo(DISPLAY, 644, 380, 284)?;
-        label("Fit", 644, 421, 134)?;
-        label("Scene FPS", 794, 421, 134)?;
-        combo(FIT, 644, 443, 134)?;
-        combo(FPS, 794, 443, 134)?;
+        control(COMPAT, "STATIC", "", rx, 291, 284, 64, SS_NOPREFIX)?;
+        label("Display", rx, 358, 280)?;
+        combo(DISPLAY, rx, 380, 284)?;
+        label("Fit", rx, 421, 134)?;
+        label("Scene FPS", rx + 150, 421, 134)?;
+        combo(FIT, rx, 443, 134)?;
+        combo(FPS, rx + 150, 443, 134)?;
         control(
             WEB,
             "BUTTON",
             "Enable web wallpapers",
-            644,
+            rx,
             478,
             284,
             27,
@@ -385,7 +395,7 @@ impl Window {
             AUTO,
             "BUTTON",
             "Close after applying",
-            644,
+            rx,
             506,
             284,
             27,
@@ -395,8 +405,8 @@ impl Window {
             APPLY,
             "BUTTON",
             "Apply wallpaper",
-            644,
-            620,
+            rx,
+            by + 159,
             284,
             52,
             BS_OWNERDRAW as u32,
@@ -405,7 +415,7 @@ impl Window {
             THEME,
             "BUTTON",
             "Dark mode",
-            644,
+            rx,
             534,
             284,
             27,
@@ -415,7 +425,7 @@ impl Window {
             STARTUP,
             "BUTTON",
             "Start with Windows",
-            644,
+            rx,
             562,
             284,
             27,
@@ -523,11 +533,11 @@ impl App {
     }
     fn page(&self, forward: bool) {
         let top = self.w.msg(LIST, LB_GETTOPINDEX, 0, 0).max(0) as usize;
-        let last = self.entries.len().div_ceil(3).saturating_sub(3) * 3;
+        let last = self.entries.len().div_ceil(GRID).saturating_sub(GRID) * GRID;
         let next = if forward {
-            (top + 9).min(last)
+            (top + GRID * GRID).min(last)
         } else {
-            top.saturating_sub(9)
+            top.saturating_sub(GRID * GRID)
         };
         self.w.msg(LIST, LB_SETTOPINDEX, next, 0);
     }
@@ -761,7 +771,7 @@ impl App {
             return;
         }
         let first = self.w.msg(LIST, LB_GETTOPINDEX, 0, 0) as usize;
-        let range = first..(first + 9).min(self.entries.len());
+        let range = first..(first + GRID * GRID).min(self.entries.len());
         TILES.with_borrow_mut(|cache| cache.retain(|i, _| range.contains(i)));
         for i in range {
             if TILES.with_borrow(|c| c.contains_key(&i)) {
@@ -1001,8 +1011,9 @@ unsafe fn run() -> Result<()> {
         WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
-        970,
-        730,
+        // Fits the GRID x GRID gallery (see Window::layout).
+        PANEL_X + 24 + 284 + 42,
+        65 + ROW as i32 * GRID as i32 + 269,
         None,
         None,
         Some(instance),
@@ -1145,10 +1156,9 @@ unsafe fn run() -> Result<()> {
             }
         }
     }
-    if let Some(mut child) = app.checker.take() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
+    // A running compatibility check is left to finish on its own: killing it would
+    // lose the batch and mark the wallpaper being probed as a crash.
+    drop(app.checker.take());
     Ok(())
 }
 pub fn main() {

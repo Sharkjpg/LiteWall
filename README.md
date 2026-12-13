@@ -21,6 +21,9 @@ opt-in that borrows the WebView2 runtime already built into Windows 11.
 * **Wallpaper Engine presets**: see the stage notes in `HANDOFF.md`.
 * **Compatibility grades**: every wallpaper is tagged green (works fully), yellow (works,
   with listed differences) or red (won't run), in the browser and via `litewall compat`.
+  Grades are cached in `compat.json` next to `config.json` and reused on every launch; a
+  wallpaper is re-checked only when its files change, and the whole library once after
+  LiteWall's version changes.
 * **Opt-in web wallpapers** (`litewall web on`, or the checkbox in the browser): see below.
 
 ## Web wallpapers (opt-in)
@@ -112,11 +115,12 @@ rate is 30. Video and image animations retain their own timing. There is no audi
 Put loose media or project folders in `%APPDATA%\LiteWall\presets` or a `presets_dirs`
 folder in `config.json`. Reopen to rescan. Installed Workshop and Wallpaper Engine projects
 are discovered automatically. The native gallery requests still thumbnails from the
-Windows Shell for the nine visible tiles and the selected preview. Scrolling releases
-offscreen tiles. Closing the window also stops its compatibility checker.
+Windows Shell for the 25 visible tiles and the selected preview. Scrolling releases
+offscreen tiles. Unchecked wallpapers are graded by a low-priority background process
+that finishes on its own after the window closes, so a check is never repeated.
 
 Dark mode is on by default. The switch saves your choice next to the config file.
-Use Prev, Next, or the mouse wheel over the grid to browse nine wallpapers at a time.
+Use Prev, Next, or the mouse wheel over the grid to browse 25 wallpapers (a 5 x 5 grid) at a time.
 
 ### Playlists
 
