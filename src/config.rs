@@ -1,4 +1,5 @@
-//! Persistent configuration (%APPDATA%\LiteWall\config.json, override with LITEWALL_CONFIG).
+//! Persistent configuration (%APPDATA%\LiteWall\config.json on Windows,
+//! $XDG_CONFIG_HOME/litewall/config.json on Linux; override with LITEWALL_CONFIG).
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -97,20 +98,40 @@ pub fn config_path() -> PathBuf {
     if let Ok(p) = std::env::var("LITEWALL_CONFIG") {
         return PathBuf::from(p);
     }
+    #[cfg(windows)]
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("LiteWall").join("config.json")
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("LiteWall");
+    #[cfg(not(windows))]
+    let base = xdg_dir("XDG_CONFIG_HOME", ".config").join("litewall");
+    base.join("config.json")
+}
+
+/// `$VAR` or `~/<fallback>` (XDG base directories).
+#[cfg(not(windows))]
+pub fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
+    match std::env::var_os(var).filter(|v| !v.is_empty()) {
+        Some(v) => PathBuf::from(v),
+        None => std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(fallback),
+    }
 }
 
 pub fn log_path() -> PathBuf {
     if let Ok(p) = std::env::var("LITEWALL_LOG") {
         return PathBuf::from(p);
     }
+    #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("LiteWall").join("litewall.log")
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("LiteWall");
+    #[cfg(not(windows))]
+    let base = xdg_dir("XDG_STATE_HOME", ".local/state").join("litewall");
+    base.join("litewall.log")
 }
 
 impl Config {

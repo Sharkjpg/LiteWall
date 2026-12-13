@@ -269,8 +269,13 @@ impl Index {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    const DIR: &str = r"C:\x\123456";
+    #[cfg(not(windows))]
+    const DIR: &str = "/x/123456";
+
     fn p(json: &str) -> Preset {
-        parse_project(Path::new(r"C:\x\123456"), json.as_bytes(), Source::Workshop).unwrap()
+        parse_project(Path::new(DIR), json.as_bytes(), Source::Workshop).unwrap()
     }
 
     #[test]
@@ -284,7 +289,7 @@ mod tests {
         assert_eq!(v.file.as_deref(), Some("clip.mp4"));
         assert_eq!(v.tags, vec!["Anime"]);
         assert_eq!(v.support(), Support::Yes);
-        assert_eq!(v.entry_path().unwrap(), Path::new(r"C:\x\123456\clip.mp4"));
+        assert_eq!(v.entry_path().unwrap(), Path::new(DIR).join("clip.mp4"));
     }
 
     #[test]

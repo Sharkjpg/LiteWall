@@ -123,6 +123,12 @@ pub fn static_verdict(p: &Preset, idx: &Index, web_on: bool) -> Option<Verdict> 
     static_depth(p, idx, 0, web_on)
 }
 
+#[cfg(not(windows))]
+fn web_verdict(_p: &Preset, _web_on: bool) -> Verdict {
+    Verdict::new(Grade::Red, vec![crate::web::UNSUPPORTED.into()])
+}
+
+#[cfg(windows)]
 fn web_verdict(p: &Preset, web_on: bool) -> Verdict {
     if !web_on {
         return Verdict::new(Grade::Red, vec![crate::we::project::WEB_OFF.into()]);
@@ -408,7 +414,8 @@ impl Cache {
 /// Load one wallpaper offscreen, advance it briefly and draw one frame.
 fn probe(
     ctx: &crate::loader::LoadCtx,
-    rtv: &windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView,
+    #[cfg(windows)] rtv: &windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView,
+    #[cfg(not(windows))] rtv: &crate::gfx::RtObj,
     spec: &str,
 ) -> Result<Vec<String>, String> {
     let gfx = ctx.gfx;
@@ -493,7 +500,10 @@ pub fn check(
     let (_tex, rtv, _) = gfx.render_texture(
         640,
         360,
+        #[cfg(windows)]
         windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+        #[cfg(not(windows))]
+        crate::gfx::DXGI_FORMAT_B8G8R8A8_UNORM,
     )?;
     for item in todo {
         let (verdict, issues) = match &item.fixed {
@@ -515,10 +525,13 @@ pub fn check(
                 }))
                 .unwrap_or_else(|_| Err("LiteWall crashed loading this wallpaper".into()));
                 // Released D3D objects are only freed once the context lets go of them.
+                #[cfg(windows)]
                 unsafe {
                     gfx.ctx.ClearState();
                     gfx.ctx.Flush();
                 }
+                #[cfg(not(windows))]
+                gfx.finish();
                 (verdict_from_load(&r), r.unwrap_or_default())
             }
         };

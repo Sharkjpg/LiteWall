@@ -127,15 +127,20 @@ impl Pkg {
     }
 
     pub fn read(&self, name: &str) -> Option<Vec<u8>> {
+        #[cfg(unix)]
+        use std::os::unix::fs::FileExt;
+        #[cfg(windows)]
         use std::os::windows::fs::FileExt;
         let e = self.entries.get(name)?;
         let f = std::fs::File::open(&self.path).ok()?;
         let mut buf = vec![0u8; e.size as usize];
         let mut done = 0usize;
         while done < buf.len() {
-            let n = f
-                .seek_read(&mut buf[done..], self.data_start + e.offset + done as u64)
-                .ok()?;
+            let off = self.data_start + e.offset + done as u64;
+            #[cfg(windows)]
+            let n = f.seek_read(&mut buf[done..], off).ok()?;
+            #[cfg(unix)]
+            let n = f.read_at(&mut buf[done..], off).ok()?;
             if n == 0 {
                 return None;
             }

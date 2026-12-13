@@ -1,16 +1,38 @@
 //! Wallpaper Engine preset support: discovery, project.json index, .pkg/.tex, scenes.
 
-pub mod effects;
-pub mod particle_gpu;
 pub mod particles;
 pub mod pkg;
 pub mod project;
-pub mod render;
 pub mod scene;
-pub mod shader;
 pub mod steam;
 pub mod tex;
 pub mod vfs;
+
+// GPU side: Direct3D 11 on Windows, OpenGL on Linux (src/linux/we/, same APIs).
+#[cfg(windows)]
+pub mod effects;
+#[cfg(windows)]
+pub mod particle_gpu;
+#[cfg(windows)]
+pub mod render;
+#[cfg(windows)]
+pub mod shader;
+
+#[cfg(target_os = "linux")]
+#[path = "../linux/we/effects.rs"]
+pub mod effects;
+#[cfg(target_os = "linux")]
+#[path = "../linux/we/glsl_pp.rs"]
+pub mod glsl_pp;
+#[cfg(target_os = "linux")]
+#[path = "../linux/we/particle_gpu.rs"]
+pub mod particle_gpu;
+#[cfg(target_os = "linux")]
+#[path = "../linux/we/render.rs"]
+pub mod render;
+#[cfg(target_os = "linux")]
+#[path = "../linux/we/shader.rs"]
+pub mod shader;
 
 use crate::content::Content;
 use crate::loader::LoadCtx;

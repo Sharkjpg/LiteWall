@@ -5,12 +5,15 @@
 use crate::config::{Config, Fit};
 use crate::content::DrawTarget;
 use crate::gfx::Gfx;
+#[cfg(not(windows))]
+use crate::gfx::DXGI_FORMAT_B8G8R8A8_UNORM;
 use crate::loader::LoadCtx;
 use crate::media::video::DeviceManager;
 use crate::we::project::{Index, PresetType};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
 pub struct SmokeOpts {
@@ -169,5 +172,9 @@ pub fn run(opts: &SmokeOpts) -> Result<serde_json::Value, String> {
 }
 
 pub fn out_dir_default() -> std::path::PathBuf {
-    Path::new(&std::env::var("TEMP").unwrap_or_else(|_| ".".into())).join("litewall-smoke")
+    #[cfg(windows)]
+    let tmp = std::env::var("TEMP").unwrap_or_else(|_| ".".into());
+    #[cfg(not(windows))]
+    let tmp = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
+    Path::new(&tmp).join("litewall-smoke")
 }
