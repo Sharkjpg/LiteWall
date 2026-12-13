@@ -1,7 +1,7 @@
 //! Locate Steam libraries, the Wallpaper Engine workshop folder (app 431960) and the
 //! Wallpaper Engine install (`assets/`).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub const WE_APP_ID: &str = "431960";
 
@@ -22,6 +22,36 @@ pub fn parse_libraryfolders(vdf: &str) -> Vec<PathBuf> {
     out
 }
 
+#[cfg(not(windows))]
+fn steam_root_from_registry() -> Option<PathBuf> {
+    None
+}
+
+/// Where Steam lives on Linux: native package, Flatpak and Snap installs.
+#[cfg(not(windows))]
+fn default_steam_roots() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share"));
+    vec![
+        data.join("Steam"),
+        home.join(".steam/steam"),
+        home.join(".steam/root"),
+        home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+        home.join("snap/steam/common/.local/share/Steam"),
+    ]
+}
+
+#[cfg(windows)]
+fn default_steam_roots() -> Vec<PathBuf> {
+    vec![PathBuf::from(r"C:\Program Files (x86)\Steam")]
+}
+
+#[cfg(windows)]
 fn steam_root_from_registry() -> Option<PathBuf> {
     use windows::core::w;
     use windows::Win32::System::Registry::*;
@@ -50,7 +80,7 @@ fn steam_root_from_registry() -> Option<PathBuf> {
 /// All Steam library roots (deduplicated, existing only).
 pub fn steam_libraries() -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
-    let mut candidates = vec![PathBuf::from(r"C:\Program Files (x86)\Steam")];
+    let mut candidates = default_steam_roots();
     if let Some(r) = steam_root_from_registry() {
         candidates.insert(0, r);
     }
@@ -62,6 +92,12 @@ pub fn steam_libraries() -> Vec<PathBuf> {
         roots.push(root);
     }
     let mut seen = std::collections::HashSet::new();
+    // Linux: ~/.steam/steam is usually a symlink to ~/.local/share/Steam.
+    #[cfg(not(windows))]
+    let roots: Vec<PathBuf> = roots
+        .into_iter()
+        .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
+        .collect();
     roots
         .into_iter()
         .filter(|p| p.is_dir())
@@ -152,8 +188,16 @@ pub fn discover(cfg: &crate::config::Config) -> Discovery {
         .filter(|p| p.is_dir())
         .cloned()
         .collect();
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        let p = Path::new(&appdata).join("LiteWall").join("presets");
+    #[cfg(windows)]
+    let user_presets =
+        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("LiteWall").join("presets"));
+    #[cfg(not(windows))]
+    let user_presets = Some(
+        crate::config::xdg_dir("XDG_DATA_HOME", ".local/share")
+            .join("litewall")
+            .join("presets"),
+    );
+    if let Some(p) = user_presets {
         if p.is_dir() && !local_dirs.contains(&p) {
             local_dirs.push(p);
         }

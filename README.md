@@ -48,6 +48,35 @@ on Windows 11), with these limits to keep the cost low:
   downloads and permission prompts are blocked. The profile lives in
   `%LOCALAPPDATA%\LiteWall\WebView2`.
 
+## Linux
+
+The `linux-port` branch adds a Linux build of the daemon and the CLI (`litewall-ui` stays
+Windows only). Same features and commands, with these Linux equivalents:
+
+* **Drawing**: OpenGL 3.3 core over EGL instead of Direct3D 11. Wallpaper Engine scene
+  shaders are translated to GLSL. Software OpenGL (llvmpipe) is refused unless
+  `LITEWALL_ALLOW_SOFTWARE=1`.
+* **Video**: libmpv with hardware decoding (VA-API or NVDEC via mpv's `auto-safe` list, override
+  with `LITEWALL_HWDEC`). As on Windows, a file that would only decode on the CPU is refused
+  unless `LITEWALL_ALLOW_SOFTWARE=1`.
+* **Desktop**: on X11, one `_NET_WM_WINDOW_TYPE_DESKTOP` window per monitor (XRandR),
+  click-through. On Wayland, a wlr-layer-shell background surface per output (sway,
+  Hyprland, river, Wayfire, labwc, niri). GNOME on Wayland has no layer-shell and is not
+  supported; on KDE Plasma, Plasma's own desktop may cover it.
+* **Pausing**: X11 uses the EWMH stacking list (maximized, fullscreen and covering windows,
+  current workspace only). Wayland uses wlr-foreign-toplevel, which only reports the
+  focused maximized/fullscreen window. No session-lock pause and no cursor parallax on
+  Wayland. Web wallpapers are not available on Linux.
+* **Control**: the CLI talks to the daemon over `$XDG_RUNTIME_DIR/litewall.sock`; tray
+  icon via StatusNotifierItem. Settings in `~/.config/litewall`, log in
+  `~/.local/state/litewall`, local presets in `~/.local/share/litewall/presets`, Wallpaper
+  Engine content from the Steam library (native, Flatpak or Snap Steam).
+
+Build with `cargo build --release --bin litewall --bin litewalld`, or run
+`scripts/package-linux.sh` for a tarball (with `install.sh`) and a `.deb`. Runtime needs
+EGL, libwayland-client/egl, libX11/Xrandr/Xfixes and, for video, libmpv. See
+`dist/linux/QUICKSTART.txt`.
+
 ## Download
 
 Grab `LiteWall-vX.Y.Z-win64.zip` from the GitHub Releases page, unzip anywhere, quit Wallpaper

@@ -1,0 +1,65 @@
+LiteWall - lightweight live wallpapers for Linux
+================================================
+
+Files
+  litewalld        the wallpaper daemon (runs in the background, tray icon)
+  litewall         the command-line controller
+  install.sh       installs both into ~/.local/bin and starts the daemon at login
+  litewalld.service / litewalld.desktop   used by install.sh
+There is no graphical browser on Linux yet (litewall-ui is Windows only); use the CLI.
+
+Requirements
+  * A GPU driver with OpenGL 3.3 and EGL (Mesa, NVIDIA 470+, AMD, Intel).
+  * libmpv for video wallpapers (Debian/Ubuntu: libmpv2, Fedora: mpv-libs, Arch: mpv).
+  * The prebuilt binaries need glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40,
+    Arch). On older systems build from source: cargo build --release --bins
+
+Where it works
+  X11:     any window manager that honours _NET_WM_WINDOW_TYPE_DESKTOP windows
+           (Openbox, i3, bspwm, XFCE, MATE, Cinnamon, ...). Desktops that draw their own
+           desktop window (icons) on top may hide it; turn their desktop icons off.
+  Wayland: compositors with wlr-layer-shell: sway, Hyprland, river, Wayfire, labwc,
+           niri. KDE Plasma has layer-shell too, but Plasma's own desktop may cover
+           LiteWall (untested). GNOME on Wayland is NOT supported (no layer-shell).
+  Stop any other wallpaper program (swaybg, hyprpaper, nitrogen, feh) first, or start
+  LiteWall after it so LiteWall is on top.
+
+Install
+  ./install.sh               autostart via ~/.config/autostart (most desktops)
+  ./install.sh --systemd     autostart via a systemd user service
+  sway/Hyprland users: add "exec litewalld" (sway) or "exec-once = litewalld" (Hyprland)
+  ./install.sh --uninstall
+
+Quick start
+  litewall start                            start the daemon now
+  litewall set all ~/Videos/loop.mp4        any local video / GIF / WebP / PNG / JPG
+  litewall set DP-1 ~/Pictures/wall.png     one monitor, by output name (see litewall list)
+  litewall set 2 workshop:1372945451        Wallpaper Engine Workshop item (see below)
+  litewall presets --type scene             list Wallpaper Engine presets it found
+  litewall list | status                    monitors and what each shows / why it is paused
+  litewall pause | resume                   pause or resume everything
+  litewall clear all                        remove the wallpapers
+  litewall quit                             stop the daemon
+
+Wallpaper Engine content
+  LiteWall reads Wallpaper Engine's Workshop items and "assets" folder from a Steam
+  library: ~/.steam/steam, ~/.local/share/Steam, the Flatpak and Snap Steam folders, and
+  extra libraries listed in Steam's libraryfolders.vdf. Wallpaper Engine itself has to be
+  installed in Steam (via Proton is fine) so those folders exist.
+  Web wallpapers are not available on Linux.
+
+Pausing
+  A monitor pauses (no drawing, video decoder released after 5 s) when a maximized or
+  fullscreen window covers it. On X11 tiled windows that fill the monitor count too.
+  On Wayland only the focused maximized/fullscreen window is known, so a covered monitor
+  whose window is not focused keeps playing. Cursor parallax needs X11.
+
+Files and settings
+  settings   ~/.config/litewall/config.json
+  log        ~/.local/state/litewall/litewall.log
+  presets    ~/.local/share/litewall/presets  (put local media here)
+
+Environment variables
+  LITEWALL_BACKEND=x11|wayland   force a display backend (default: Wayland if available)
+  LITEWALL_HWDEC=<mpv hwdec>     choose the hardware decoder (default auto-safe)
+  LITEWALL_ALLOW_SOFTWARE=1      allow software OpenGL / software video decode

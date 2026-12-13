@@ -50,11 +50,16 @@ pub fn resolve_selector(monitors: &[Monitor], sel: &str) -> Result<Vec<usize>, S
         .map(|i| vec![i])
         .ok_or_else(|| {
             format!(
-                "unknown monitor '{s}' (use 1..={}, primary, all, or DISPLAYn)",
+                "unknown monitor '{s}' (use 1..={}, primary, all, or {NAME_HINT})",
                 monitors.len()
             )
         })
 }
+
+#[cfg(windows)]
+const NAME_HINT: &str = "DISPLAYn";
+#[cfg(not(windows))]
+const NAME_HINT: &str = "an output name";
 
 /// Sort left-to-right, then top-to-bottom, so indices match physical layout.
 pub fn sort_monitors(m: &mut [Monitor]) {

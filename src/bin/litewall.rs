@@ -4,6 +4,7 @@ use litewall::ipc::start_daemon;
 use serde_json::{json, Value};
 use std::path::Path;
 
+#[cfg(windows)]
 const USAGE: &str = "LiteWall - native live wallpaper engine
 
 USAGE:
@@ -22,6 +23,24 @@ USAGE:
   litewall smoke [--count N | --all | --ids a,b] [--type video|scene|preset] [--settle SECS] [--out DIR]   headless preset smoke test
 
 <monitor> = 1..N (left to right), primary, all, or DISPLAYn";
+#[cfg(not(windows))]
+const USAGE: &str = "LiteWall - native live wallpaper engine
+
+USAGE:
+  litewall set <monitor> <path|folder|workshop:ID> [--fit cover|contain|stretch]
+  litewall clear <monitor>
+  litewall pause | resume | toggle
+  litewall list                    monitors and their wallpapers
+  litewall status [--json]         daemon state, memory, per-monitor playback
+  litewall reload                  re-read config and rebuild surfaces
+  litewall start | stop            start / stop the background daemon
+  litewall snapshot <monitor> <out.png>
+  litewall presets [--type video|scene|web|application] [--json]   Wallpaper Engine presets
+  litewall compat [--missing] [--background] [--json]   grade every wallpaper green/yellow/red
+  litewall shaders                 compile every stock WE effect, report coverage
+  litewall smoke [--count N | --all | --ids a,b] [--type video|scene|preset] [--settle SECS] [--out DIR]   headless preset smoke test
+
+<monitor> = 1..N (left to right), primary, all, or an output name (DP-1, HDMI-A-1, ...)";
 
 fn send(req: Value, autostart: bool) -> Result<Value, String> {
     if autostart {
@@ -185,6 +204,9 @@ fn run(args: &[String]) -> Result<i32, String> {
                 Ok(0)
             }
         },
+        #[cfg(not(windows))]
+        "web" => Err(litewall::web::UNSUPPORTED.into()),
+        #[cfg(windows)]
         "web" => {
             let on = match pos.get(1).map(|s| s.as_str()) {
                 Some("on") => true,
@@ -263,6 +285,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                     .unwrap_or_else(litewall::smoke::out_dir_default),
                 types,
             };
+            #[cfg(windows)]
             unsafe {
                 let _ = windows::Win32::System::Com::CoInitializeEx(
                     None,
@@ -302,31 +325,13 @@ fn run(args: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         "compat" => {
-            use windows::core::w;
-            use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
-            use windows::Win32::System::Threading::{
-                CreateMutexW, GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS,
-            };
             let background = has("--background");
             // One check at a time; the UI may ask again while one is running.
-            let _guard = unsafe { CreateMutexW(None, true, w!(r"Local\LiteWallCompatCheck")) };
-            if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-                if background {
-                    return Ok(0);
-                }
-                return Err("a compatibility check is already running".into());
-            }
-            if background {
-                unsafe {
-                    let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
-                }
-            }
-            unsafe {
-                let _ = windows::Win32::System::Com::CoInitializeEx(
-                    None,
-                    windows::Win32::System::Com::COINIT_MULTITHREADED,
-                );
-            }
+            let _guard = match compat_lock(background) {
+                Ok(g) => g,
+                Err(_) if background => return Ok(0),
+                Err(e) => return Err(e),
+            };
             let quiet = background || has("--json");
             let r =
                 litewall::compat::check(has("--missing"), background.then_some(25), |item, v| {
@@ -369,6 +374,76 @@ fn run(args: &[String]) -> Result<i32, String> {
         }
         other => Err(format!("unknown command '{other}'\n\n{USAGE}")),
     }
+}
+
+/// Single-instance guard for `compat`; `background` also lowers this process's priority.
+#[cfg(windows)]
+fn compat_lock(background: bool) -> Result<impl Drop, String> {
+    use windows::core::w;
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+    use windows::Win32::System::Threading::{
+        CreateMutexW, GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS,
+    };
+    struct Guard(HANDLE);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+    let h = unsafe { CreateMutexW(None, true, w!(r"Local\LiteWallCompatCheck")) }
+        .map_err(|e| e.to_string())?;
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe {
+            let _ = CloseHandle(h);
+        }
+        return Err("a compatibility check is already running".into());
+    }
+    if background {
+        unsafe {
+            let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+        }
+    }
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        );
+    }
+    Ok(Guard(h))
+}
+
+#[cfg(not(windows))]
+fn compat_lock(background: bool) -> Result<impl Drop, String> {
+    use std::os::fd::AsRawFd;
+    extern "C" {
+        fn flock(fd: i32, op: i32) -> i32;
+        fn nice(inc: i32) -> i32;
+    }
+    const LOCK_EX: i32 = 2;
+    const LOCK_NB: i32 = 4;
+    /// The lock lasts as long as the file stays open.
+    struct Guard(#[allow(dead_code)] std::fs::File);
+    impl Drop for Guard {
+        fn drop(&mut self) {}
+    }
+    let path = std::path::PathBuf::from(litewall::ipc::pipe_name()).with_extension("compat.lock");
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if unsafe { flock(f.as_raw_fd(), LOCK_EX | LOCK_NB) } != 0 {
+        return Err("a compatibility check is already running".into());
+    }
+    if background {
+        unsafe {
+            nice(10);
+        }
+    }
+    Ok(Guard(f))
 }
 
 fn main() {

@@ -331,6 +331,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     #[ignore = "timing probe against the live desktop"]
     fn snapshot_cost() {
         let t = std::time::Instant::now();

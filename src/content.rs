@@ -2,7 +2,10 @@
 
 use crate::config::Fit;
 use crate::gfx::Gfx;
+#[cfg(not(windows))]
+use crate::gfx::RtObj as ID3D11RenderTargetView;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView;
 
 pub struct DrawTarget<'a> {

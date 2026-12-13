@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LiteWall
+Comment=Lightweight live wallpapers
+Exec=litewalld
+Icon=preferences-desktop-wallpaper
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
