@@ -11,7 +11,7 @@ cargo build --release --bin litewall --bin litewalld --bin litewall-ui
 mkdir -p "$out"
 
 # Tarball
-name="litewall-$ver-linux-$arch"
+name="LiteWall-v$ver-linux-$arch"
 stage=$(mktemp -d)
 mkdir "$stage/$name"
 cp target/release/litewall target/release/litewalld target/release/litewall-ui "$stage/$name/"
@@ -49,4 +49,5 @@ Description: Lightweight live wallpaper engine
 CTL
 dpkg-deb --root-owner-group --build "$deb" "$out/litewall_${ver}_$debarch.deb" >/dev/null
 rm -rf "$stage"
+(cd "$out" && for f in "$name.tar.gz" "litewall_${ver}_$debarch.deb"; do sha256sum "$f" > "$f.sha256"; done)
 ls -l "$out"

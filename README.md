@@ -50,8 +50,7 @@ on Windows 11), with these limits to keep the cost low:
 
 ## Linux
 
-The `linux-port` branch adds a Linux build of the daemon, the CLI and the `litewall-ui`
-browser. Same features and commands, with these Linux equivalents:
+Since v0.5.0 the daemon, the CLI and the `litewall-ui` browser also run on Linux. Same features and commands, with these Linux equivalents:
 
 * **Drawing**: OpenGL 3.3 core over EGL instead of Direct3D 11. Wallpaper Engine scene
   shaders are translated to GLSL. Software OpenGL (llvmpipe) is refused unless
@@ -87,6 +86,9 @@ libmpv. See
 Grab `LiteWall-vX.Y.Z-win64.zip` from the GitHub Releases page, unzip anywhere, quit Wallpaper
 Engine, and run e.g. `litewall set all workshop:<id>` (see `QUICKSTART.txt` inside the zip;
 `litewall presets` lists every Wallpaper Engine preset found on this PC).
+
+On Linux, grab `LiteWall-vX.Y.Z-linux-x86_64.tar.gz` and run `./install.sh`, or install
+`litewall_X.Y.Z_amd64.deb` (Debian/Ubuntu). See `QUICKSTART.txt` inside.
 
 ## Build
 

@@ -1,6 +1,6 @@
 # LiteWall — HANDOFF
 
-## Linux port (branch linux-port, 2026-12-13)
+## v0.5.0 — Linux port (2026-12-13)
 Linux code lives in `src/linux/` (pulled in with `#[path]` from `lib.rs`, so module paths
 match Windows); shared files only gained `cfg` blocks. GL renders into FBOs with D3D's
 top-down layout and vertex shaders negate clip y, so the WE code paths are shared; windows
