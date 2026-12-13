@@ -101,6 +101,8 @@ Keep all three binaries in `target/release` together: `litewall-ui.exe` (native 
 
 ## Desktop controller
 
+Start with Windows launches litewalld.exe at sign-in for your account. The change takes effect immediately without Apply. Remove any old LiteWall Startup folder shortcut to avoid duplicate launches. If you move the folder, enable startup again from the new location.
+
 Double-click `litewall-ui.exe`. Browse with the arrows or type a title prefix. Tab to the
 display and fit selectors. Press Enter in the list, double-click, or click Apply. The first
 Apply starts the daemon if necessary. Clear restores the Windows wallpaper on the selected

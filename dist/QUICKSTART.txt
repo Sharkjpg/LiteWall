@@ -34,7 +34,9 @@ Quick start (open a terminal in this folder)
 
 `set` starts the daemon automatically. Your choices are remembered
 (%APPDATA%\LiteWall\config.json) and restored the next time litewalld.exe starts.
-To start LiteWall with Windows, put a shortcut to litewalld.exe in shell:startup.
+Start with Windows launches litewalld.exe at sign-in for your account. The change takes
+effect immediately without Apply. Remove any old LiteWall Startup folder shortcut to avoid
+duplicate launches. If you move the folder, enable startup again from the new location.
 
 What is supported
   * Video presets and local videos (.mp4 .webm .mkv): GPU hardware decoding only.

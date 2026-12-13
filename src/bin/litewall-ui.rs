@@ -3,6 +3,9 @@
 #![windows_subsystem = "windows"]
 #[path = "ui/library.rs"]
 mod library;
+#[cfg(windows)]
+#[path = "ui/startup.rs"]
+mod startup;
 
 #[cfg(windows)]
 fn main() {
@@ -60,6 +63,7 @@ mod app {
     const COMPAT: i32 = 114;
     const STATS: i32 = 115;
     const WEB: i32 = 116;
+    const STARTUP: i32 = 117;
     const ROW: u32 = 22;
     const SS_RIGHT: u32 = 0x2;
     /// Grade of the selected entry, for colouring the compatibility line (UI thread only).
@@ -366,9 +370,19 @@ mod app {
                 "",
                 20,
                 437,
-                664,
+                410,
                 23,
                 SS_NOPREFIX | SS_PATHELLIPSIS,
+            )?;
+            control(
+                STARTUP,
+                "BUTTON",
+                "Start with Windows",
+                452,
+                434,
+                232,
+                26,
+                BS_AUTOCHECKBOX as u32,
             )?;
             control(PLAY, "BUTTON", "Pause", 20, 477, 100, 35, 0)?;
             control(CLEAR, "BUTTON", "Clear", 128, 477, 90, 35, 0)?;
@@ -395,6 +409,15 @@ mod app {
                 BS_DEFPUSHBUTTON as u32,
             )?;
             control(INFO, "STATIC", "Connecting…", 20, 531, 664, 42, SS_NOPREFIX)?;
+            match super::startup::enabled() {
+                Ok(on) => {
+                    self.msg(STARTUP, BM_SETCHECK, on as usize, 0);
+                }
+                Err(_) => {
+                    self.enable(STARTUP, false);
+                    self.text(STARTUP, "Startup unavailable");
+                }
+            }
             for s in FITS {
                 self.add(FIT, s)
             }
@@ -749,6 +772,13 @@ mod app {
                 (FPS, CBN_SELCHANGE) => {
                     if let Some(rate) = self.rates.get(w.index(FPS)) {
                         self.request(json!({"cmd":"scene_fps","fps_cap":rate}))
+                    }
+                }
+                (STARTUP, 0) => {
+                    let on = w.msg(STARTUP, BM_GETCHECK, 0, 0) == 1;
+                    if let Err(e) = super::startup::set(on) {
+                        w.msg(STARTUP, BM_SETCHECK, !on as usize, 0);
+                        w.text(INFO, &format!("Cannot change Windows startup: {e}"));
                     }
                 }
                 (WEB, 0) => {
