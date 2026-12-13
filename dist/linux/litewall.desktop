@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LiteWall
+GenericName=Live Wallpapers
+Comment=Choose and control live wallpapers
+Exec=litewall-ui
+Icon=preferences-desktop-wallpaper
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=wallpaper;background;live;video;
+StartupNotify=true

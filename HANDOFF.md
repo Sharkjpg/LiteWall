@@ -8,6 +8,8 @@ get a flipped blit on present. Before mpv renders, `GlHandle::prepare_foreign` u
 samplers (a bound sampler overrode mpv's filtering and broke colours). Tested only headless
 (Xvfb + Openbox, sway headless) on llvmpipe: images, video, multi-monitor, hotplug,
 occlusion pause/resume, IPC, tests (80 pass). Not yet run on a real GPU/desktop.
+`litewall-ui` on Linux is `src/bin/ui/gtk.rs` (GTK 4.0 API, ListView), sharing
+`ui/library.rs` with Windows; it is behind the default `ui` feature.
 
 ## v0.4.0 — tray item, compatibility grades, opt-in web wallpapers (2026-12-12)
 **Tray / grades:** tray menu "Open wallpaper browser" (also double-click). `src/compat.rs` grades every item green/yellow/red; video/scene items are loaded offscreen (`litewall compat`, cached in compat.json by file stamp + version), web/application/missing-dependency items are graded statically. With web on: 234 items → 118 green, 106 yellow, 10 red (9 `.mdl` 3D scenes, 1 text-only scene).

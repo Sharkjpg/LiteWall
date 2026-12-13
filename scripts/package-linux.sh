@@ -7,25 +7,28 @@ out=${1:-$root/dist/out}
 cd "$root"
 ver=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(uname -m)
-cargo build --release --bin litewall --bin litewalld
+cargo build --release --bin litewall --bin litewalld --bin litewall-ui
 mkdir -p "$out"
 
 # Tarball
 name="litewall-$ver-linux-$arch"
 stage=$(mktemp -d)
 mkdir "$stage/$name"
-cp target/release/litewall target/release/litewalld "$stage/$name/"
-strip "$stage/$name/litewall" "$stage/$name/litewalld"
+cp target/release/litewall target/release/litewalld target/release/litewall-ui "$stage/$name/"
+strip "$stage/$name/litewall" "$stage/$name/litewalld" "$stage/$name/litewall-ui"
 cp dist/linux/install.sh dist/linux/litewalld.service dist/linux/litewalld.desktop \
+   dist/linux/litewall.desktop \
    dist/linux/QUICKSTART.txt "$stage/$name/"
 tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
 
 # .deb (system-wide; the daemon still runs per user)
 debarch=$(dpkg --print-architecture 2>/dev/null || echo amd64)
 deb="$stage/deb"
-mkdir -p "$deb/DEBIAN" "$deb/usr/bin" "$deb/etc/xdg/autostart" \
+mkdir -p "$deb/DEBIAN" "$deb/usr/bin" "$deb/etc/xdg/autostart" "$deb/usr/share/applications" \
          "$deb/usr/lib/systemd/user" "$deb/usr/share/doc/litewall"
-install -m 755 "$stage/$name/litewall" "$stage/$name/litewalld" "$deb/usr/bin/"
+install -m 755 "$stage/$name/litewall" "$stage/$name/litewalld" "$stage/$name/litewall-ui" "$deb/usr/bin/"
+sed 's|^Exec=.*|Exec=/usr/bin/litewall-ui|' dist/linux/litewall.desktop \
+    > "$deb/usr/share/applications/litewall.desktop"
 sed 's|^Exec=.*|Exec=/usr/bin/litewalld|' dist/linux/litewalld.desktop \
     > "$deb/etc/xdg/autostart/litewalld.desktop"
 sed 's|^ExecStart=.*|ExecStart=/usr/bin/litewalld|' dist/linux/litewalld.service \
@@ -36,7 +39,7 @@ Package: litewall
 Version: $ver
 Architecture: $debarch
 Maintainer: LiteWall
-Depends: libc6 (>= 2.39), libegl1, libwayland-client0, libwayland-egl1, libx11-6, libxrandr2, libxfixes3
+Depends: libc6 (>= 2.39), libegl1, libwayland-client0, libwayland-egl1, libx11-6, libxrandr2, libxfixes3, libgtk-4-1
 Recommends: libmpv2
 Section: x11
 Priority: optional

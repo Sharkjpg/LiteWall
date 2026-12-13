@@ -7,13 +7,15 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bin="$HOME/.local/bin"
 autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 
 case "${1:-}" in
 --uninstall)
     "$bin/litewall" quit 2>/dev/null || true
     systemctl --user disable --now litewalld.service 2>/dev/null || true
-    rm -f "$bin/litewall" "$bin/litewalld" "$autostart/litewalld.desktop" "$units/litewalld.service"
+    rm -f "$bin/litewall" "$bin/litewalld" "$bin/litewall-ui" "$autostart/litewalld.desktop" \
+        "$units/litewalld.service" "$apps/litewall.desktop"
     echo "LiteWall removed (settings in ~/.config/litewall were kept)."
     exit 0 ;;
 esac
@@ -24,8 +26,15 @@ if ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep -q 'li
     echo "      Arch: sudo pacman -S mpv"
 fi
 
-mkdir -p "$bin"
-install -m 755 "$here/litewall" "$here/litewalld" "$bin/"
+if ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } | grep -q 'libgtk-4\.so'; then
+    echo "note: GTK 4 was not found. The LiteWall window (litewall-ui) needs it:"
+    echo "      Debian/Ubuntu: sudo apt install libgtk-4-1    Fedora: sudo dnf install gtk4"
+    echo "      Arch: sudo pacman -S gtk4"
+fi
+
+mkdir -p "$bin" "$apps"
+install -m 755 "$here/litewall" "$here/litewalld" "$here/litewall-ui" "$bin/"
+sed "s|^Exec=.*|Exec=$bin/litewall-ui|" "$here/litewall.desktop" > "$apps/litewall.desktop"
 
 if [ "${1:-}" = "--systemd" ]; then
     mkdir -p "$units"
@@ -40,4 +49,4 @@ else
     echo "LiteWall installed; the daemon starts at login (XDG autostart)."
 fi
 case ":$PATH:" in *":$bin:"*) ;; *) echo "note: add $bin to your PATH to use the litewall command." ;; esac
-echo "Try: litewall set all ~/Videos/loop.mp4"
+echo "Open LiteWall from your app menu, or try: litewall set all ~/Videos/loop.mp4"

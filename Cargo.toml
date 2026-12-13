@@ -20,6 +20,13 @@ path = "src/bin/litewalld.rs"
 [[bin]]
 name = "litewall-ui"
 path = "src/bin/litewall-ui.rs"
+required-features = ["ui"]
+
+[features]
+default = ["ui"]
+# The litewall-ui browser. On Linux it needs GTK 4 (libgtk-4-dev to build);
+# `--no-default-features` builds the daemon and CLI without it.
+ui = ["dep:gtk4", "dep:async-channel", "dep:md5"]
 
 [[example]]
 name = "residency"
@@ -86,6 +93,9 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-egl = "0.32"
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+gtk4 = { version = "0.11", optional = true }
+async-channel = { version = "2", optional = true }
+md5 = { version = "0.8", optional = true }
 
 [profile.release]
 opt-level = 3

@@ -1,7 +1,6 @@
 //! On-demand native controller. All UI state belongs to the main message loop;
 //! no renderer resources, background service or persistent UI thread.
 #![windows_subsystem = "windows"]
-#[cfg(windows)]
 #[path = "ui/library.rs"]
 mod library;
 
@@ -10,16 +9,14 @@ fn main() {
     app::main()
 }
 
-/// The controller window is Win32. On Linux everything it does is in the `litewall` CLI.
+/// The same controller as GTK 4 window on Linux.
+#[cfg(not(windows))]
+#[path = "ui/gtk.rs"]
+mod gtk_app;
+
 #[cfg(not(windows))]
 fn main() {
-    eprintln!(
-        "litewall-ui is the Windows controller window. On Linux use the command line:\n  \
-         litewall presets            list Wallpaper Engine wallpapers\n  \
-         litewall set all <path>     set a wallpaper\n  \
-         litewall help               everything else"
-    );
-    std::process::exit(1);
+    gtk_app::main()
 }
 
 #[cfg(windows)]

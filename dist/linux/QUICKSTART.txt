@@ -4,13 +4,15 @@ LiteWall - lightweight live wallpapers for Linux
 Files
   litewalld        the wallpaper daemon (runs in the background, tray icon)
   litewall         the command-line controller
-  install.sh       installs both into ~/.local/bin and starts the daemon at login
-  litewalld.service / litewalld.desktop   used by install.sh
-There is no graphical browser on Linux yet (litewall-ui is Windows only); use the CLI.
+  litewall-ui      the wallpaper browser window (runs only when opened)
+  install.sh       installs all three into ~/.local/bin, adds LiteWall to the app menu
+                   and starts the daemon at login
+  litewalld.service / litewalld.desktop / litewall.desktop   used by install.sh
 
 Requirements
   * A GPU driver with OpenGL 3.3 and EGL (Mesa, NVIDIA 470+, AMD, Intel).
   * libmpv for video wallpapers (Debian/Ubuntu: libmpv2, Fedora: mpv-libs, Arch: mpv).
+  * GTK 4 for the browser window (Debian/Ubuntu: libgtk-4-1, Fedora: gtk4, Arch: gtk4).
   * The prebuilt binaries need glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40,
     Arch). On older systems build from source: cargo build --release --bins
 
@@ -29,6 +31,14 @@ Install
   ./install.sh --systemd     autostart via a systemd user service
   sway/Hyprland users: add "exec litewalld" (sway) or "exec-once = litewalld" (Hyprland)
   ./install.sh --uninstall
+
+Browser window
+  Open "LiteWall" from your app menu, or run litewall-ui. Choose a wallpaper, display and
+  fit, then press Apply (or Enter, or double-click). The dot beside each wallpaper is its
+  compatibility grade. Esc or closing the window ends the browser only; the wallpaper
+  keeps running. Idle timeout defaults to 60 seconds (Off disables it).
+  Video previews come from your file manager's thumbnails, so a video your file manager
+  has never shown may have no preview.
 
 Quick start
   litewall start                            start the daemon now

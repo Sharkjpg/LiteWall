@@ -50,8 +50,8 @@ on Windows 11), with these limits to keep the cost low:
 
 ## Linux
 
-The `linux-port` branch adds a Linux build of the daemon and the CLI (`litewall-ui` stays
-Windows only). Same features and commands, with these Linux equivalents:
+The `linux-port` branch adds a Linux build of the daemon, the CLI and the `litewall-ui`
+browser. Same features and commands, with these Linux equivalents:
 
 * **Drawing**: OpenGL 3.3 core over EGL instead of Direct3D 11. Wallpaper Engine scene
   shaders are translated to GLSL. Software OpenGL (llvmpipe) is refused unless
@@ -67,14 +67,19 @@ Windows only). Same features and commands, with these Linux equivalents:
   current workspace only). Wayland uses wlr-foreign-toplevel, which only reports the
   focused maximized/fullscreen window. No session-lock pause and no cursor parallax on
   Wayland. Web wallpapers are not available on Linux.
+* **Browser**: `litewall-ui` is a GTK 4 window with the same controls as the Win32 one
+  (list with compatibility grades, preview, display, fit, scene FPS, pause, clear,
+  auto-close, idle timeout). Video previews come from the freedesktop thumbnail cache;
+  the web wallpaper checkbox is left out. `--no-default-features` builds without GTK.
 * **Control**: the CLI talks to the daemon over `$XDG_RUNTIME_DIR/litewall.sock`; tray
   icon via StatusNotifierItem. Settings in `~/.config/litewall`, log in
   `~/.local/state/litewall`, local presets in `~/.local/share/litewall/presets`, Wallpaper
   Engine content from the Steam library (native, Flatpak or Snap Steam).
 
-Build with `cargo build --release --bin litewall --bin litewalld`, or run
+Build with `cargo build --release` (needs `libgtk-4-dev` for the browser), or run
 `scripts/package-linux.sh` for a tarball (with `install.sh`) and a `.deb`. Runtime needs
-EGL, libwayland-client/egl, libX11/Xrandr/Xfixes and, for video, libmpv. See
+EGL, libwayland-client/egl, libX11/Xrandr/Xfixes, GTK 4 for the browser and, for video,
+libmpv. See
 `dist/linux/QUICKSTART.txt`.
 
 ## Download
