@@ -21,7 +21,7 @@ use serde_json::{json, Map, Value};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CapturePreviewCompletedHandler,
@@ -229,7 +229,15 @@ struct View {
     applied_visible: Option<bool>,
     capturing: bool,
     has_still: bool,
+    /// Created while user-paused: the page shows until this time so the paused still
+    /// has something in it, then it is captured and hidden.
+    prime: Option<Instant>,
+    /// The page has been shown (or primed) at least once, so a capture has content.
+    warm: bool,
 }
+
+/// How long a page created while paused renders before its still is captured.
+const PRIME: Duration = Duration::from_millis(1500);
 
 struct Inner {
     dir: PathBuf,
@@ -309,8 +317,12 @@ impl Inner {
         v.controller = Some(c);
         v.applied_visible = None;
         let c = v.controller.clone().unwrap();
-        apply_visibility(&c, target.visible);
-        me.views[i].applied_visible = Some(target.visible);
+        // Paused before the page ever showed: let it render briefly for the still.
+        let prime = !target.visible && target.still;
+        v.prime = prime.then(|| Instant::now() + PRIME);
+        v.warm = target.visible || prime;
+        apply_visibility(&c, target.visible || prime);
+        me.views[i].applied_visible = Some(target.visible || prime);
     }
 
     unsafe fn setup(&self, c: &ICoreWebView2Controller, t: Target) -> windows::core::Result<()> {
@@ -727,6 +739,8 @@ impl WebContent {
                             applied_visible: None,
                             capturing: false,
                             has_still: false,
+                            prime: None,
+                            warm: false,
                         });
                         need_create = true;
                     }
@@ -748,8 +762,22 @@ impl WebContent {
                         }
                         if t.visible {
                             v.has_still = false;
+                            v.warm = true;
                         }
-                        if !t.visible && t.still && !v.has_still && !v.capturing {
+                        if t.visible || !t.still {
+                            v.prime = None;
+                        }
+                        if v.prime.is_some_and(|p| Instant::now() < p) {
+                            // Still priming: stays visible until the still is due.
+                        } else if !t.visible && t.still && !v.has_still && !v.capturing && !v.warm
+                        {
+                            // Never rendered (created while covered): show it, capture later.
+                            v.warm = true;
+                            v.prime = Some(Instant::now() + PRIME);
+                            apply_visibility(&c, true);
+                            v.applied_visible = Some(true);
+                        } else if !t.visible && t.still && !v.has_still && !v.capturing {
+                            v.prime = None;
                             // Hide only after the daemon has put the still up.
                             v.capturing = true;
                             if v.applied_visible == Some(false) {
@@ -788,6 +816,11 @@ impl WebContent {
         if need_create {
             with_env(&self.inner);
         }
+    }
+
+    /// When a page created while paused is due for its still (call `sync` then).
+    pub fn next_prime(&self) -> Option<Instant> {
+        self.inner.borrow().views.iter().filter_map(|v| v.prime).min()
     }
 
     /// Frames captured for paused displays since the last call.

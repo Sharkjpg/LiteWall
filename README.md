@@ -111,10 +111,33 @@ rate is 30. Video and image animations retain their own timing. There is no audi
 
 Put loose media or project folders in `%APPDATA%\LiteWall\presets` or a `presets_dirs`
 folder in `config.json`. Reopen to rescan. Installed Workshop and Wallpaper Engine projects
-are discovered automatically. Only the selection requests a thumbnail from the Windows
-Shell disk cache; if no preview or handler exists the preview stays blank.
+are discovered automatically. The native gallery requests still thumbnails from the
+Windows Shell for the nine visible tiles and the selected preview. Scrolling releases
+offscreen tiles. Closing the window also stops its compatibility checker.
 
-Esc, Close, and Auto-close on successful Apply exit the controller, not the renderer.
+Dark mode is on by default. The switch saves your choice next to the config file.
+Use Prev, Next, or the mouse wheel over the grid to browse nine wallpapers at a time.
+
+### Playlists
+
+Choose a display, select a tile and click **+ Add selected**. Add at least two different
+wallpapers. Badges show the order. Remove and re-add a tile to move it to the end.
+Pick **In order** or **Random** and an interval from 5 seconds to 1 day. **Start playlist**
+saves the queue for that display and starts with the first tile. **All displays** copies the
+queue and settings to every connected display. Each monitor then rotates independently.
+Random mode avoids consecutive repeats when another wallpaper is available.
+
+Use **Restart playlist** to save edits. **Reset** empties the editor. **Stop** keeps the
+current wallpaper and saved queue. Applying a single wallpaper or clearing a display
+stops its rotation. Unsaved edits are discarded when the window closes.
+
+The renderer schedules rotations on its existing timer. It defers changes on covered
+displays and while paused or locked. Overdue displays advance once when visible again.
+The queue persists across restarts without a config write on every transition.
+
+### Closing the controller
+
+Esc, Close, and Close after applying exit the controller and leave the renderer running.
 Idle defaults to 60 seconds; change it for this session or set `LITEWALL_UI_IDLE` in seconds
 (0 disables). No controller process, tray icon, or polling task remains. The renderer's
 existing tray and named pipe are independent.

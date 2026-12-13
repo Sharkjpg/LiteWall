@@ -57,8 +57,13 @@ struct Surface {
     covered: Option<CoverReason>,
     dirty: bool,
     presents: u64,
+    /// The current assignment has been presented at least once. Until then a paused
+    /// wallpaper still plays just long enough to put its first frame up (otherwise a
+    /// daemon started or a wallpaper applied while paused leaves the display black).
+    shown: bool,
     cap: u32,
     next_present: Option<Instant>,
+    rotate_at: Option<Instant>,
 }
 
 struct Slot {
@@ -397,6 +402,12 @@ impl Daemon {
                 if m.primary { " primary" } else { "" }
             );
             self.surfaces.push(Surface {
+                rotate_at: self
+                    .cfg
+                    .playlists
+                    .get(m.short_name())
+                    .filter(|p| p.active && p.valid())
+                    .map(|p| Instant::now() + Duration::from_secs(p.seconds)),
                 mon: m,
                 hwnd,
                 output: None,
@@ -410,6 +421,7 @@ impl Daemon {
                 covered: None,
                 dirty: true,
                 presents: 0,
+                shown: false,
                 cap: 0,
                 next_present: None,
             });
@@ -446,7 +458,13 @@ impl Daemon {
     }
 
     fn assign_all(&mut self) {
+        self.assign_selected(None);
+    }
+    fn assign_selected(&mut self, indices: Option<&[usize]>) {
         for i in 0..self.surfaces.len() {
+            if indices.is_some_and(|v| !v.contains(&i)) {
+                continue;
+            }
             let a = self
                 .cfg
                 .monitors
@@ -463,6 +481,7 @@ impl Daemon {
             s.dirty = true;
             s.error = None;
             s.still = None;
+            s.shown = false;
             s.cap = self
                 .cfg
                 .monitor_fps
@@ -504,7 +523,18 @@ impl Daemon {
                 .surfaces
                 .iter()
                 .any(|s| s.key.as_deref() == Some(key) && s.covered.is_none());
-            let want = !global_pause && visible;
+            // A user pause keeps the desktop in view: anything that has never been drawn
+            // runs until its first Present, then pauses on that frame.
+            let needs_first_frame = !self.locked
+                && !slot.content.web_ref()
+                && self.surfaces.iter().any(|s| {
+                    s.key.as_deref() == Some(key)
+                        && s.covered.is_none()
+                        && !s.shown
+                        && s.still.is_none()
+                        && s.error.is_none()
+                });
+            let want = (!global_pause && visible) || needs_first_frame;
             if want != slot.playing {
                 slot.content.set_playing(want, now);
                 slot.playing = want;
@@ -679,6 +709,7 @@ impl Daemon {
         let s = &mut self.surfaces[i];
         if hr.is_ok() {
             s.still = None;
+            s.shown = true;
             if let Some(start) = s.resumed.take() {
                 crate::info!(
                     "{} resume to Present {:.2} ms",
@@ -822,6 +853,7 @@ impl Daemon {
                     "primary": s.mon.primary,
                     "wallpaper": self.cfg.monitors.get(s.mon.short_name()).map(|a| a.path.clone()),
                     "fit": s.fit,
+                    "playlist_active": s.rotate_at.is_some(),
                     "position_ms": s.key.as_ref().and_then(|k| self.slots.get(k)).map(|sl| sl.content.time(Instant::now())*1000.0),
                     "content": s.key.as_ref().and_then(|k| self.slots.get(k)).map(|sl| sl.content.describe()),
                     "playing": s.key.as_ref().and_then(|k| self.slots.get(k)).map(|sl| sl.playing),
@@ -866,11 +898,103 @@ impl Daemon {
         })
     }
 
+    fn playlist_command(&mut self, req: &Value) -> Result<String, String> {
+        let mons: Vec<_> = self.surfaces.iter().map(|s| s.mon.clone()).collect();
+        let idx =
+            monitors::resolve_selector(&mons, req["monitor"].as_str().ok_or("Missing monitor")?)?;
+        let mut cfg = self.cfg.clone();
+        let mut delay = None;
+        if req["cmd"] == "playlist" {
+            let mut p: crate::config::Playlist =
+                serde_json::from_value(req["playlist"].clone()).map_err(|e| e.to_string())?;
+            if !p.valid() {
+                return Err(
+                    "Choose at least two different wallpapers and a valid interval.".into(),
+                );
+            }
+            p.active = true;
+            let fit = req["fit"].as_str().unwrap_or("cover").parse::<Fit>()?;
+            self.ensure_slot(&p.items[0])?;
+            for &i in &idx {
+                let name = mons[i].short_name();
+                cfg.monitors.insert(
+                    name.into(),
+                    Assignment {
+                        path: p.items[0].clone(),
+                        fit,
+                    },
+                );
+                cfg.playlists.insert(name.into(), p.clone());
+            }
+            delay = Some(Duration::from_secs(p.seconds));
+        } else {
+            for &i in &idx {
+                if let Some(p) = cfg.playlists.get_mut(mons[i].short_name()) {
+                    p.active = false;
+                }
+            }
+        }
+        if let Err(e) = cfg.save() {
+            self.assign_selected(Some(&[]));
+            return Err(format!("Saving playlist failed: {e}"));
+        }
+        self.cfg = cfg;
+        let now = Instant::now();
+        for &i in &idx {
+            self.surfaces[i].rotate_at = delay.map(|d| now + d);
+        }
+        if delay.is_some() {
+            self.assign_selected(Some(&idx));
+        }
+        Ok("Playlist updated".into())
+    }
+
+    // Share the renderer wait timer. No worker, file writes or preloaded decoders per tick.
+    fn rotate(&mut self, now: Instant) {
+        let mut changed = Vec::new();
+        for i in 0..self.surfaces.len() {
+            if self.surfaces[i].covered.is_some()
+                || !self.surfaces[i].rotate_at.is_some_and(|t| t <= now)
+            {
+                continue;
+            }
+            let name = self.surfaces[i].mon.short_name().to_owned();
+            let p = &self.cfg.playlists[&name];
+            self.surfaces[i].rotate_at = Some(now + Duration::from_secs(p.seconds));
+            let Some(a) = self.cfg.monitors.get(&name) else {
+                continue;
+            };
+            let start = p.next_index(&a.path);
+            let n = p.items.len();
+            for offset in 0..n {
+                let path = self.cfg.playlists[&name].items[(start + offset) % n].clone();
+                if path == self.cfg.monitors[&name].path {
+                    continue;
+                }
+                match self.ensure_slot(&path) {
+                    Ok(_) => {
+                        self.cfg.monitors.get_mut(&name).unwrap().path = path;
+                        changed.push(i);
+                        break;
+                    }
+                    Err(e) => crate::warn!("Playlist {name} skipped {path}: {e}"),
+                }
+            }
+        }
+        if !changed.is_empty() {
+            self.assign_selected(Some(&changed));
+        }
+    }
+
     fn handle_ipc(&mut self, req: Value) -> Value {
         let cmd = req.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
         let now = Instant::now();
         match cmd {
             "ping" => ok("pong"),
+            "playlist" | "stop_playlist" => match self.playlist_command(&req) {
+                Ok(msg) => ok(msg),
+                Err(e) => fail(e),
+            },
             "status" | "list" => self.status(),
             "scene_fps" => {
                 let Some(rate @ 0..=240) = req["fps_cap"].as_u64() else {
@@ -936,6 +1060,12 @@ impl Daemon {
                                 fit,
                             },
                         );
+                    }
+                }
+                for &i in &idx {
+                    self.surfaces[i].rotate_at = None;
+                    if let Some(p) = self.cfg.playlists.get_mut(mons[i].short_name()) {
+                        p.active = false;
                     }
                 }
                 if let Err(e) = self.cfg.save() {
@@ -1069,6 +1199,15 @@ impl Daemon {
     /// One iteration of work. Returns the next instant we must wake up at.
     fn step(&mut self) -> Instant {
         let now = Instant::now();
+        let rotating = !self.user_paused && !self.locked;
+        if rotating
+            && self
+                .surfaces
+                .iter()
+                .any(|s| s.covered.is_none() && s.rotate_at.is_some_and(|t| t <= now))
+        {
+            self.rotate(now);
+        }
         if OCC_DIRTY.swap(false, Ordering::Relaxed) {
             self.check_occlusion(now);
             // Window animations (maximize/restore) take a few hundred ms to settle.
@@ -1131,6 +1270,7 @@ impl Daemon {
             }
         }
         let mut pending_present: Option<Instant> = None;
+        let mut first_frames = false;
         for i in 0..self.surfaces.len() {
             if self.surfaces[i].dirty
                 && self.surfaces[i].covered.is_none()
@@ -1144,8 +1284,14 @@ impl Daemon {
                     pending_present = Some(pending_present.map_or(deadline, |p| p.min(deadline)));
                     continue;
                 }
+                let first = !self.surfaces[i].shown;
                 self.render_surface(i, now);
+                first_frames |= first && self.surfaces[i].shown;
             }
+        }
+        // Content primed while paused has its frame up now: pause it on that frame.
+        if first_frames && (self.user_paused || self.locked) {
+            self.update_play_states(now);
         }
 
         // Release decoders of content that has been paused for a while.
@@ -1206,6 +1352,17 @@ impl Daemon {
                 ws as f64 / 1048576.0,
                 private as f64 / 1048576.0
             );
+        }
+
+        // Pages created while paused have rendered long enough: capture their stills.
+        let web_prime = self
+            .slots
+            .values_mut()
+            .filter_map(|s| s.content.web())
+            .filter_map(|w| w.next_prime())
+            .min();
+        if web_prime.is_some_and(|t| now >= t) {
+            self.sync_web();
         }
 
         // Paused web pages: put their captured frame up, then let them hide and suspend.
@@ -1273,6 +1430,16 @@ impl Daemon {
         }
 
         let mut next = self.next_occ_poll;
+        if rotating {
+            for t in self
+                .surfaces
+                .iter()
+                .filter(|s| s.covered.is_none())
+                .filter_map(|s| s.rotate_at)
+            {
+                next = next.min(t);
+            }
+        }
         if let Some(t) = self.web_trim.next_check {
             next = next.min(t);
         }
@@ -1280,6 +1447,9 @@ impl Daemon {
             next = next.min(t);
         }
         if let Some(t) = pending_present {
+            next = next.min(t);
+        }
+        if let Some(t) = web_prime.filter(|t| *t > now) {
             next = next.min(t);
         }
         for t in &self.occ_followups {

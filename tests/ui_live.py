@@ -159,6 +159,71 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
                 pixel = im.getpixel((im.width // 2, im.height // 2))[:3]
                 print("snapshot", name, pixel)
                 assert pixel == ((255, 0, 0) if name == "A" else (0, 0, 255))
+        # Start a timed queue, then close the UI and verify the same renderer advances.
+        open_ui()
+        until(lambda: u.IsWindowEnabled(ctl(105)) and send(ctl(101), 0x18B, 0, 0) >= 2)
+        assert send(ctl(129), 0xF0, 0, 0) == 1
+        click(129)
+        until(lambda: (root / "config.theme").read_text() == "light"
+              if (root / "config.theme").exists() else False)
+        def add_wallpapers(names):
+            for name in names:
+                index = next(
+                    i for i in range(send(ctl(101), 0x18B, 0, 0))
+                    if f"LW-Test-{name}" in item(i)
+                )
+                select(101, index)
+                until(lambda: u.IsWindowEnabled(ctl(122)) and
+                      u.GetWindowTextLengthW(ctl(122)) == len("+ Add selected"))
+                click(122)
+                until(lambda: u.GetWindowTextLengthW(ctl(122)) == len("Remove"))
+
+        add_wallpapers("AB")
+        until(lambda: u.IsWindowEnabled(ctl(126)))
+        select(124, 0)
+        click(107)
+        click(126)
+        exited()
+        def first():
+            return status()["monitors"][0]
+
+        assert first()["playlist_active"] and first()["wallpaper"].endswith("LW-Test-A.png")
+        assert not any(m["playlist_active"] for m in status()["monitors"][1:])
+        until(lambda: first()["wallpaper"].endswith("LW-Test-B.png"), 9)
+        print("ordered rotation with UI closed")
+        open_ui()
+        until(lambda: send(ctl(101), 0x18B, 0, 0) >= 2 and u.IsWindowEnabled(ctl(127)))
+        assert send(ctl(129), 0xF0, 0, 0) == 0
+        assert send(ctl(124), 0x147, 0, 0) == 0
+        select(125, 1)
+        assert send(ctl(125), 0x147, 0, 0) == 1
+        click(126)
+        until(lambda: json.loads((root / "config.json").read_text())["playlists"]
+              [first()["device"]]["random"])
+        until(lambda: first()["wallpaper"].endswith("LW-Test-B.png"), 9)
+        if len(before["monitors"]) > 1:
+            select(102, 2)
+            until(lambda: not u.IsWindowEnabled(ctl(127)))
+            add_wallpapers("BA")
+            select(124, 1)
+            click(126)
+            until(lambda: status()["monitors"][1]["playlist_active"])
+            assert first()["playlist_active"]
+            assert status()["monitors"][1]["wallpaper"].endswith("LW-Test-B.png")
+            until(lambda: u.IsWindowEnabled(ctl(127)))
+            click(127)
+            until(lambda: not status()["monitors"][1]["playlist_active"])
+            assert first()["playlist_active"]
+            until(lambda: u.IsWindowEnabled(ctl(102)))
+            select(102, 1)
+            until(lambda: u.IsWindowEnabled(ctl(127)))
+            assert send(ctl(125), 0x147, 0, 0) == 1
+            print("independent monitor playlists")
+        click(127)
+        until(lambda: not first()["playlist_active"])
+        print("random rotation and stop")
+        u.PostMessageW(win, 0x10, 0, 0)
+        exited()
         open_ui()
         u.PostMessageW(win, 0x10, 0, 0)
         exited()

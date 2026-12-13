@@ -18,6 +18,14 @@ Desktop controller
   To add local media, put it in %APPDATA%\LiteWall\presets and reopen the browser.
   Esc or Close ends the UI only. Idle timeout defaults to 60 seconds (Off disables it).
 
+Playlists and themes
+  Quit older LiteWall tray instances before launching this version.
+  Choose a display and use + Add selected on two or more wallpapers.
+  Pick In order or Random and a time interval, then Start playlist to save and run it.
+  Each display has its own queue. All displays copies a queue to every display.
+  Stop keeps the current wallpaper. Restart playlist saves edits. Resume if paused.
+  Rotation continues after closing the UI. Dark mode remembers your preference.
+
 Quick start (open a terminal in this folder)
   litewall presets                          list every Wallpaper Engine preset it found
   litewall presets --type scene             only scenes (also: video, web, application)

@@ -37,6 +37,53 @@ pub struct Assignment {
     pub fit: Fit,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Playlist {
+    pub items: Vec<String>,
+    pub seconds: u64,
+    pub random: bool,
+    pub active: bool,
+}
+impl Default for Playlist {
+    fn default() -> Self {
+        Self {
+            items: vec![],
+            seconds: 300,
+            random: false,
+            active: false,
+        }
+    }
+}
+impl Playlist {
+    pub fn valid(&self) -> bool {
+        (1..=86400).contains(&self.seconds)
+            && self.items.len() >= 2
+            && self.items.iter().all(|p| !p.is_empty())
+            && self
+                .items
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == self.items.len()
+    }
+    pub fn next_index(&self, current: &str) -> usize {
+        use std::hash::{BuildHasher, RandomState};
+        let n = self.items.len();
+        let Some(i) = self.items.iter().position(|p| p == current) else {
+            return 0;
+        };
+        if n < 2 {
+            return 0;
+        }
+        let skip = if self.random {
+            RandomState::new().hash_one(i) as usize % (n - 1)
+        } else {
+            0
+        };
+        (i + 1 + skip) % n
+    }
+}
+
 fn default_threshold() -> f64 {
     0.97
 }
@@ -48,6 +95,8 @@ pub struct Config {
     /// Keyed by monitor device short name (e.g. "DISPLAY2").
     #[serde(default)]
     pub monitors: BTreeMap<String, Assignment>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub playlists: BTreeMap<String, Playlist>,
     /// Extra local preset folders (each subfolder with a project.json is a preset).
     #[serde(default)]
     pub presets_dirs: Vec<PathBuf>,
@@ -82,6 +131,7 @@ impl Default for Config {
         Config {
             paused: false,
             monitors: BTreeMap::new(),
+            playlists: BTreeMap::new(),
             presets_dirs: vec![],
             workshop_dirs: vec![],
             we_install: None,
@@ -163,6 +213,28 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn playlist_order_and_validation() {
+        let mut p = Playlist::default();
+        assert!(!p.valid());
+        p.items = vec!["a".into(), "b".into(), "c".into()];
+        assert!(p.valid());
+        assert_eq!(p.next_index("a"), 1);
+        assert_eq!(p.next_index("c"), 0);
+        p.random = true;
+        for _ in 0..32 {
+            for (i, path) in p.items.iter().enumerate() {
+                let next = p.next_index(path);
+                assert!(next < p.items.len() && next != i);
+            }
+        }
+        p.seconds = 0;
+        assert!(!p.valid());
+        p.seconds = 5;
+        p.items.push("a".into());
+        assert!(!p.valid());
+    }
+
     #[test]
     fn roundtrip_and_defaults() {
         let c: Config = serde_json::from_str("{}").unwrap();
