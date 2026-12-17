@@ -1,0 +1,82 @@
+name: Build and release
+
+# Every push to main builds and packages both platforms. Pushing a tag vX.Y.Z also publishes a
+# GitHub release with the packages; its notes are the tag's message.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    # 24.04 sets the minimum glibc of the binaries (2.39).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev libegl-dev \
+            libx11-dev libxrandr-dev libxfixes-dev libgtk-4-dev
+      - run: cargo test --release --locked
+      - run: sh scripts/package-linux.sh "$PWD/out"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux
+          path: out/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: Package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version\s*=\s*"(.+?)"').Groups[1].Value
+          $bin = 'target/x86_64-pc-windows-msvc/release'
+          $zip = "LiteWall-v$ver-win64.zip"
+          New-Item -ItemType Directory out | Out-Null
+          Compress-Archive -DestinationPath "out/$zip" -Path "$bin/litewall-ui.exe",
+            "$bin/litewall.exe", "$bin/litewalld.exe", 'dist/QUICKSTART.txt', 'README.md'
+          $hash = (Get-FileHash "out/$zip" -Algorithm SHA256).Hash.ToLower()
+          Set-Content "out/$zip.sha256" "$hash  $zip" -NoNewline
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check that the tag matches Cargo.toml
+        run: grep -qx "version = \"${TAG#v}\"" Cargo.toml
+      - uses: actions/download-artifact@v7
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish
+        run: |
+          # checkout fetches an annotated tag as a plain commit; get the real one for its message.
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          git for-each-ref --format='%(contents:body)' "refs/tags/$TAG" > notes.md
+          (cd out && sha256sum -c ./*.sha256)
+          gh release create "$TAG" out/* --verify-tag --title "LiteWall $TAG" --notes-file notes.md

@@ -565,10 +565,15 @@ impl App {
     }
     /// Pick up grades written by the background check.
     fn poll_grades(&mut self) {
+        // Look at the process first: once it has exited, the cache read below is final.
+        let exited = self
+            .checker
+            .as_mut()
+            .is_none_or(|c| c.try_wait().map_or(true, |s| s.is_some()));
         let stamp = library::cache_stamp();
         let fresh = stamp != self.cache_seen;
         self.cache_seen = stamp;
-        if fresh && library::regrade(&mut self.entries) {
+        if (fresh || exited) && library::regrade(&mut self.entries, !exited) {
             for (i, e) in self.entries.iter().enumerate() {
                 self.w.msg(LIST, LB_SETITEMDATA, i, e.grade() as isize);
             }
@@ -584,10 +589,6 @@ impl App {
             self.checking = false;
             return;
         }
-        let exited = self
-            .checker
-            .as_mut()
-            .is_none_or(|c| c.try_wait().map_or(true, |s| s.is_some()));
         if exited {
             if left >= self.batch_from {
                 // The last batch graded nothing: stop rather than loop.

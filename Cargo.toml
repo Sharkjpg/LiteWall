@@ -1,6 +1,6 @@
 [package]
 name = "litewall"
-version = "0.5.3"
+version = "0.5.4"
 edition = "2021"
 description = "Ultra-lightweight native live wallpaper engine (Windows: D3D11 + Media Foundation; Linux: OpenGL + libmpv)"
 license = "MIT"

@@ -44,7 +44,8 @@ pub fn scan() -> Vec<Entry> {
             },
             spec: item.spec.clone(),
             preview: item.preview.clone(),
-            verdict: cache.verdict(&item),
+            // A check from an earlier window may still be running; the checker settles these.
+            verdict: cache.verdict_during(&item, true),
             item,
         })
         .collect();
@@ -54,11 +55,12 @@ pub fn scan() -> Vec<Entry> {
 }
 
 /// Re-read cached grades (written incrementally by a background `litewall compat`).
-pub fn regrade(entries: &mut [Entry]) -> bool {
+/// `checking`: the checker is still running, so a probe in progress is not a crash yet.
+pub fn regrade(entries: &mut [Entry], checking: bool) -> bool {
     let cache = Cache::load();
     let mut changed = false;
     for e in entries {
-        let v = cache.verdict(&e.item);
+        let v = cache.verdict_during(&e.item, checking);
         if v != e.verdict {
             e.verdict = v;
             changed = true;

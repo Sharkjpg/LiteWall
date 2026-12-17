@@ -1,5 +1,17 @@
 # LiteWall — HANDOFF
 
+## v0.5.4 — stuck red grades, release workflow (2026-12-16)
+`compat::check` saves a red "crashed" marker before each probe. Both browsers counted it as a
+final grade, so the last wallpaper checked could stay red with Apply disabled. Now
+`Cache::verdict_during` reports the marker as Unknown while the checker runs, and
+`poll_grades` re-reads the cache once the process has exited (a real crash still ends red).
+Checked live on Linux (GTK, Xvfb); the Windows change is the same logic, compiled only.
+`.github/workflows/release.yml` builds and packages both platforms on every push to main.
+To release: bump `Cargo.toml`/`Cargo.lock`, push, then push an annotated tag `vX.Y.Z`; the
+text after the tag's subject line becomes the release notes.
+Testing without a GPU: use `GALLIUM_DRIVER=softpipe`. Mesa 25.2.8 llvmpipe shows mpv video as
+black, in plain `mpv --vo=gpu` too. Linux is still untested on a real GPU.
+
 ## v0.5.0 — Linux port (2026-12-13)
 Linux code lives in `src/linux/` (pulled in with `#[path]` from `lib.rs`, so module paths
 match Windows); shared files only gained `cfg` blocks. GL renders into FBOs with D3D's
