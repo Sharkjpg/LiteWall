@@ -103,6 +103,11 @@ pub struct Config {
     /// Extra workshop content folders (…\workshop\content\431960). Auto-detected ones are added.
     #[serde(default)]
     pub workshop_dirs: Vec<PathBuf>,
+    /// The folder holding the wallpapers (normally Wallpaper Engine's
+    /// `steamapps\workshop\content\431960`). Unset = auto-detect: every Steam library
+    /// (listed by Steam or found by scanning the drives) is searched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper_dir: Option<PathBuf>,
     /// Wallpaper Engine install dir (the one containing `assets\`). Auto-detected if unset.
     #[serde(default)]
     pub we_install: Option<PathBuf>,
@@ -120,10 +125,18 @@ pub struct Config {
     /// RAM budget (MB, Task Manager "Memory") for LiteWall plus its web engine processes.
     #[serde(default = "default_web_mb")]
     pub web_memory_mb: u32,
+    /// Linux, KDE Plasma (Wayland): show LiteWall through Plasma's own desktop with a small
+    /// Plasma wallpaper plugin, so desktop widgets stay on top (`litewall plasma on|off`).
+    #[serde(default = "default_true")]
+    pub plasma_integration: bool,
 }
 
 fn default_web_mb() -> u32 {
     50
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Config {
@@ -134,12 +147,14 @@ impl Default for Config {
             playlists: BTreeMap::new(),
             presets_dirs: vec![],
             workshop_dirs: vec![],
+            wallpaper_dir: None,
             we_install: None,
             occlusion_threshold: default_threshold(),
             fps_cap: 0,
             monitor_fps: BTreeMap::new(),
             web_wallpapers: false,
             web_memory_mb: default_web_mb(),
+            plasma_integration: true,
         }
     }
 }

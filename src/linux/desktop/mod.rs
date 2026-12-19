@@ -8,6 +8,7 @@
 //!
 //! `LITEWALL_BACKEND=x11|wayland` forces a backend (e.g. X11 through XWayland).
 
+pub mod plasma;
 mod wayland;
 mod x11;
 

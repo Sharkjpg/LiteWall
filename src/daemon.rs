@@ -268,7 +268,9 @@ impl Daemon {
     }
     pub fn new(opts: &Options) -> Result<Daemon, String> {
         let (gfx, mgr) = Self::graphics()?;
-        let cfg = Config::load();
+        let mut cfg = Config::load();
+        // A saved pause is not restored: a wallpaper engine that boots frozen looks broken.
+        cfg.paused = false;
         desktop::register_class()?;
         let tray = Tray::create(opts.tray)?;
         CONTROL_HWND.store(tray.hwnd.0 as isize, Ordering::Relaxed);
@@ -324,7 +326,7 @@ impl Daemon {
         }
 
         let now = Instant::now();
-        let user_paused = cfg.paused;
+        let user_paused = false;
         let mut d = Daemon {
             gfx,
             mgr,
@@ -982,6 +984,8 @@ impl Daemon {
                 );
             }
             p.active = true;
+            // Starting a playlist means "play": clear a global pause so it rotates.
+            cfg.paused = false;
             let fit = req["fit"].as_str().unwrap_or("cover").parse::<Fit>()?;
             self.ensure_slot(&p.items[0])?;
             for &i in &idx {
@@ -1008,6 +1012,10 @@ impl Daemon {
             return Err(format!("Saving playlist failed: {e}"));
         }
         self.cfg = cfg;
+        if delay.is_some() && self.user_paused {
+            self.user_paused = false;
+            self.tray_tip();
+        }
         let now = Instant::now();
         for &i in &idx {
             self.surfaces[i].rotate_at = delay.map(|d| now + d);
@@ -1122,6 +1130,9 @@ impl Daemon {
                     if let Err(e) = self.ensure_slot(path) {
                         return fail(e);
                     }
+                    // Choosing a wallpaper means "play this": clear a global pause.
+                    self.user_paused = false;
+                    self.cfg.paused = false;
                     for i in &idx {
                         self.cfg.monitors.insert(
                             mons[*i].short_name().to_string(),
@@ -1142,6 +1153,7 @@ impl Daemon {
                     crate::warn!("saving config: {e}");
                 }
                 self.assign_all();
+                self.tray_tip();
                 let names: Vec<&str> = idx.iter().map(|i| mons[*i].short_name()).collect();
                 let errs: Vec<String> = idx
                     .iter()
@@ -1166,6 +1178,23 @@ impl Daemon {
                 self.slots.clear();
                 match self.rebuild_surfaces() {
                     Ok(()) => ok(format!("web wallpapers {}", if on { "on" } else { "off" })),
+                    Err(e) => fail(e),
+                }
+            }
+            "wallpaper_dir" => {
+                // `path`: the folder holding the wallpapers; null = auto-detect.
+                let dir = req
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| crate::we::steam::normalize_wallpaper_dir(std::path::Path::new(s)));
+                self.cfg.wallpaper_dir = dir;
+                if let Err(e) = self.cfg.save() {
+                    return fail(format!("save config: {e}"));
+                }
+                self.slots.clear();
+                match self.rebuild_surfaces() {
+                    Ok(()) => ok(crate::we::steam::describe_location(&self.cfg)),
                     Err(e) => fail(e),
                 }
             }

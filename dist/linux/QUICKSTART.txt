@@ -33,12 +33,17 @@ Install
   ./install.sh --uninstall
 
 Browser window
-  Open "LiteWall" from your app menu, or run litewall-ui. Choose a wallpaper, display and
+  Click the LiteWall tray icon (or "Open wallpaper browser" in its menu; middle click
+  pauses/resumes), open "LiteWall" from your app menu, or run litewall-ui. Choose a wallpaper, display and
   fit, then press Apply (or Enter, or double-click). The dot beside each wallpaper is its
   compatibility grade. Esc or closing the window ends the browser only; the wallpaper
   keeps running. Idle timeout defaults to 60 seconds (Off disables it).
   Video previews come from your file manager's thumbnails, so a video your file manager
   has never shown may have no preview.
+  Search: type anywhere to search titles and Wallpaper Engine tags; the lists filter by
+  type, age rating, resolution, genre tag and grade (e.g. "res:4k -type:video").
+  Playlists: pick a display, select tiles and "+ Add selected", choose the interval, then
+  "Start playlist". Start at login and Dark mode are switches on the right.
 
 Quick start
   litewall start                            start the daemon now
@@ -53,8 +58,11 @@ Quick start
 
 Wallpaper Engine content
   LiteWall reads Wallpaper Engine's Workshop items and "assets" folder from a Steam
-  library: ~/.steam/steam, ~/.local/share/Steam, the Flatpak and Snap Steam folders, and
-  extra libraries listed in Steam's libraryfolders.vdf. Wallpaper Engine itself has to be
+  library: ~/.steam/steam, ~/.local/share/Steam, the Flatpak and Snap Steam folders,
+  libraries listed in Steam's libraryfolders.vdf, and any Steam library found by scanning
+  your home folder and mounted disks (e.g. a dual-boot Windows drive). To use one folder
+  instead, choose it under "Wallpaper folder" in the browser, or run
+  litewall wallpaper-dir <folder>   (litewall wallpaper-dir auto to go back). Wallpaper Engine itself has to be
   installed in Steam (via Proton is fine) so those folders exist.
   Web wallpapers are not available on Linux.
 

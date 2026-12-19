@@ -60,7 +60,10 @@ pub unsafe fn rounded(dc: HDC, r: RECT, bg: COLORREF, radius: i32) {
 }
 
 pub unsafe fn style(h: HWND, id: i32) {
-    if matches!(id, DISPLAY | FIT | IDLE | FPS | ORDER | EVERY) {
+    if matches!(
+        id,
+        DISPLAY | FIT | IDLE | FPS | ORDER | EVERY | FKIND | FRATING | FRES | FTAG | FGRADE | FSORT
+    ) {
         SendMessageW(
             h,
             CB_SETITEMHEIGHT,
@@ -97,7 +100,10 @@ unsafe extern "system" fn control_proc(
             let font = SendMessageW(h, WM_GETFONT, None, None);
             SelectObject(dc, HGDIOBJ(font.0 as _));
             SetBkMode(dc, TRANSPARENT);
-            let left = matches!(id, IDLE | ORDER | EVERY);
+            let left = matches!(
+                id,
+                IDLE | ORDER | EVERY | FKIND | FRATING | FRES | FTAG | FGRADE | FSORT
+            );
             let bg = if left { paper() } else { panel() };
             SetDCBrushColor(dc, bg);
             FillRect(dc, &r, HBRUSH(GetStockObject(DC_BRUSH).0));

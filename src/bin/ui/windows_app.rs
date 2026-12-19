@@ -40,6 +40,27 @@ const COMPAT: i32 = 114;
 const STATS: i32 = 115;
 const STARTUP: i32 = 140;
 const WEB: i32 = 116;
+const FOLDER: i32 = 141;
+const BROWSE: i32 = 142;
+const DETECT: i32 = 143;
+// Search row above the gallery: text box and Wallpaper Engine tag filters.
+const SEARCH: i32 = 150;
+const FKIND: i32 = 151;
+const FRATING: i32 = 152;
+const FRES: i32 = 153;
+const FTAG: i32 = 154;
+const FGRADE: i32 = 155;
+const FSORT: i32 = 156;
+const SEARCH_H: i32 = 40;
+/// Search box typing settles for this long before the gallery refilters.
+const SEARCH_TIMER: usize = 2;
+const GRADES: [(Option<litewall::compat::Grade>, &str); 5] = [
+    (None, "Grade"),
+    (Some(litewall::compat::Grade::Green), "Works (green)"),
+    (Some(litewall::compat::Grade::Yellow), "Works with issues"),
+    (Some(litewall::compat::Grade::Red), "Won't work (red)"),
+    (Some(litewall::compat::Grade::Unknown), "Not checked yet"),
+];
 #[path = "gallery.rs"]
 mod gallery;
 use gallery::*;
@@ -108,10 +129,17 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         grade_color(SELECTED.load(std::sync::atomic::Ordering::Relaxed), true)
                     }
                     TITLE => accent(),
-                    NAME | CURRENT | AUTO | WEB | STARTUP | SUMMARY => ink(),
+                    NAME | CURRENT | AUTO | WEB | STARTUP | SUMMARY | FOLDER => ink(),
                     _ => muted(),
                 },
             );
+            return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
+        }
+        WM_CTLCOLOREDIT => {
+            let dc = HDC(wp.0 as _);
+            SetBkColor(dc, panel());
+            SetTextColor(dc, ink());
+            SetDCBrushColor(dc, panel());
             return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
         }
         WM_ERASEBKGND => {
@@ -280,7 +308,7 @@ impl Window {
 
         // Gallery size, the list's right edge, the right-hand column and the area below.
         let (gw, gh) = (WIDTH * GRID as i32, ROW as i32 * GRID as i32);
-        let (end, rx, by) = (15 + gw, PANEL_X + 24, 65 + gh);
+        let (end, rx, by) = (15 + gw, PANEL_X + 24, 65 + SEARCH_H + gh);
         control(TITLE, "STATIC", "LiteWall", 20, 15, 120, 40, 0)?;
         control(120, "STATIC", "Library", 150, 23, 94, 28, 0)?;
         control(
@@ -293,12 +321,40 @@ impl Window {
             23,
             SS_NOPREFIX | SS_RIGHT,
         )?;
+        // ES_AUTOHSCROLL | WS_BORDER
+        control(SEARCH, "EDIT", "", 15, 67, 180, 30, 0x80 | 0x0080_0000)?;
+        let cue = HSTRING::from("Search title or tags");
+        SendMessageW(
+            self.ctl(SEARCH),
+            windows::Win32::UI::Controls::EM_SETCUEBANNER,
+            Some(WPARAM(1)),
+            Some(LPARAM(cue.as_ptr() as isize)),
+        );
+        for (id, x, width) in [
+            (FKIND, 201, 92),
+            (FRATING, 299, 100),
+            (FRES, 405, 130),
+            (FTAG, 541, 95),
+            (FGRADE, 642, 95),
+            (FSORT, 743, end - 743),
+        ] {
+            combo(id, x, 66, width)?;
+            self.msg(id, CB_SETDROPPEDWIDTH, 240, 0);
+        }
+        for (_, label) in GRADES {
+            self.add(FGRADE, label);
+        }
+        self.select(FGRADE, 0);
+        for s in litewall::search::Sort::ALL {
+            self.add(FSORT, &format!("Sort: {}", s.label()));
+        }
+        self.select(FSORT, 0);
         control(
             LIST,
             "LISTBOX",
             "",
             15,
-            65,
+            65 + SEARCH_H,
             gw,
             gh,
             (LBS_MULTICOLUMN
@@ -431,6 +487,19 @@ impl Window {
             27,
             BS_AUTOCHECKBOX as u32,
         )?;
+        label("Wallpaper folder", rx, 600, 284)?;
+        control(
+            FOLDER,
+            "STATIC",
+            "Looking for wallpapers...",
+            rx,
+            622,
+            284,
+            23,
+            SS_NOPREFIX | 0x4000,
+        )?;
+        button(BROWSE, "Browse...", rx, 650, 137)?;
+        button(DETECT, "Auto-detect", rx + 147, 650, 137)?;
         match super::startup::enabled() {
             Ok(on) => {
                 self.msg(STARTUP, BM_SETCHECK, on as usize, 0);
@@ -472,6 +541,8 @@ enum Event {
     Loaded(usize, isize),
     Reply(String, std::result::Result<Value, String>),
     Web(bool, std::result::Result<(), String>),
+    /// Where wallpapers are read from; `true` when the user just changed it.
+    Folder(std::result::Result<String, String>, bool),
 }
 #[derive(Clone)]
 struct Inbox {
@@ -489,6 +560,12 @@ impl Inbox {
 }
 
 struct App {
+    /// Every wallpaper; `entries` holds the ones the search shows, in gallery order.
+    all: Vec<library::Entry>,
+    /// The value behind each item of the Type, Rating, Resolution and Tags filters.
+    choices: [Vec<Option<String>>; 4],
+    /// Display sizes, for "Fits my displays".
+    sizes: Vec<(u32, u32)>,
     drafts: Drafts,
     w: Window,
     inbox: Inbox,
@@ -514,22 +591,124 @@ impl App {
     }
     fn counts(&self) -> [usize; 4] {
         let mut c = [0; 4];
-        for e in &self.entries {
+        for e in &self.all {
             c[e.grade() as usize] += 1;
         }
         c
     }
     fn stats(&self) {
         let [_, _, _, pending] = self.counts();
-        let n = self.entries.len();
-        self.w.text(
-            STATS,
-            &if pending > 0 {
-                format!("{n} wallpapers   /   {pending} pending")
+        let (n, shown) = (self.all.len(), self.entries.len());
+        let mut s = if shown == n {
+            format!("{n} wallpapers")
+        } else {
+            format!("{shown} of {n} wallpapers")
+        };
+        if pending > 0 {
+            s.push_str(&format!("   /   {pending} pending"));
+        }
+        self.w.text(STATS, &s);
+    }
+    fn filter(&self) -> litewall::search::Filter {
+        let pick = |id: i32, k: usize| self.choices[k].get(self.w.index(id)).cloned().flatten();
+        let len = unsafe { GetWindowTextLengthW(self.w.ctl(SEARCH)) }.max(0) as usize;
+        let mut buf = vec![0u16; len + 1];
+        let n = unsafe { GetWindowTextW(self.w.ctl(SEARCH), &mut buf) }.max(0) as usize;
+        litewall::search::Filter {
+            text: String::from_utf16_lossy(&buf[..n]),
+            kind: pick(FKIND, 0),
+            rating: pick(FRATING, 1),
+            resolution: pick(FRES, 2),
+            tag: pick(FTAG, 3),
+            grade: GRADES.get(self.w.index(FGRADE)).and_then(|g| g.0),
+            sort: litewall::search::Sort::ALL
+                .get(self.w.index(FSORT))
+                .copied()
+                .unwrap_or_default(),
+        }
+    }
+    /// Refill the filter lists from what the library holds, keeping the choices.
+    fn fill_facets(&mut self) {
+        let f = litewall::search::facets(self.all.iter().map(|e| &e.meta));
+        type List<'a> = (i32, &'a str, &'a [&'a str], &'a Vec<(String, usize)>);
+        let lists: [List; 4] = [
+            (FKIND, "Type", &[], &f.kinds),
+            (FRATING, "Age rating", &[], &f.ratings),
+            (
+                FRES,
+                "Resolution",
+                &[litewall::search::FITS_DISPLAYS],
+                &f.resolutions,
+            ),
+            (FTAG, "Tags", &[], &f.tags),
+        ];
+        for (k, (id, any, extra, list)) in lists.into_iter().enumerate() {
+            let keep = self.choices[k].get(self.w.index(id)).cloned().flatten();
+            self.choices[k] = std::iter::once(None)
+                .chain(extra.iter().map(|s| Some(s.to_string())))
+                .chain(list.iter().map(|(v, _)| Some(v.clone())))
+                .collect();
+            self.w.msg(id, CB_RESETCONTENT, 0, 0);
+            self.w.add(id, any);
+            for s in extra.iter() {
+                self.w.add(id, s);
+            }
+            for (v, n) in list {
+                self.w.add(id, &format!("{v}  ({n})"));
+            }
+            let pos = keep
+                .and_then(|v| {
+                    self.choices[k]
+                        .iter()
+                        .position(|c| c.as_deref() == Some(v.as_str()))
+                })
+                .unwrap_or(0);
+            self.w.select(id, pos);
+        }
+    }
+    /// Show the wallpapers matching the search, keeping the selection when it still shows.
+    fn refilter(&mut self) {
+        let keep = self.selected().map(|e| e.spec.clone());
+        let view = library::view(&self.all, &self.filter(), &self.sizes);
+        TILES.with_borrow_mut(|c| c.clear());
+        if self.loading.is_some() {
+            self.loading = Some(usize::MAX);
+        }
+        self.entries = view.iter().map(|&i| self.all[i].clone()).collect();
+        self.w.msg(LIST, WM_SETREDRAW, 0, 0);
+        self.w.msg(LIST, LB_RESETCONTENT, 0, 0);
+        for (i, e) in self.entries.iter().enumerate() {
+            self.w.add(LIST, &e.label);
+            self.w.msg(LIST, LB_SETITEMDATA, i, e.grade() as isize);
+        }
+        self.w.msg(LIST, WM_SETREDRAW, 1, 0);
+        unsafe {
+            let _ = InvalidateRect(Some(self.w.ctl(LIST)), None, true);
+        }
+        self.stats();
+        self.show_editor();
+        if self.entries.is_empty() {
+            if self.all.is_empty() {
+                self.w.text(NAME, "No wallpapers");
+                self.w
+                    .text(CURRENT, "No wallpapers: choose the wallpaper folder.");
             } else {
-                format!("{n} wallpapers")
-            },
-        );
+                self.w.text(NAME, "No matches");
+                self.w.text(
+                    INFO,
+                    "Nothing matches the search. Clear it or pick other filters.",
+                );
+            }
+            self.bitmap(usize::MAX, 0);
+            self.compat_line();
+            self.buttons();
+        } else {
+            let pos = keep
+                .and_then(|s| self.entries.iter().position(|e| e.spec == s))
+                .unwrap_or(0);
+            self.w.select(LIST, pos);
+            self.change();
+        }
     }
     fn page(&self, forward: bool) {
         let top = self.w.msg(LIST, LB_GETTOPINDEX, 0, 0).max(0) as usize;
@@ -557,7 +736,11 @@ impl App {
                     ),
                     Grade::Unknown => "Not checked yet.".to_string(),
                 };
-                (e.grade() as usize, text)
+                // Wallpaper Engine's type, resolution, age rating and tags first.
+                (
+                    e.grade() as usize,
+                    format!("{}\n{text}", library::describe(e)),
+                )
             }
         };
         SELECTED.store(grade, std::sync::atomic::Ordering::Relaxed);
@@ -573,7 +756,11 @@ impl App {
         let stamp = library::cache_stamp();
         let fresh = stamp != self.cache_seen;
         self.cache_seen = stamp;
-        if (fresh || exited) && library::regrade(&mut self.entries, !exited) {
+        if (fresh || exited) && library::regrade(&mut self.all, !exited) {
+            library::regrade(&mut self.entries, !exited);
+            if self.filter().grade.is_some() {
+                self.refilter();
+            }
             for (i, e) in self.entries.iter().enumerate() {
                 self.w.msg(LIST, LB_SETITEMDATA, i, e.grade() as isize);
             }
@@ -643,6 +830,33 @@ impl App {
         self.w.enable(CLEAR, !self.busy && online);
         self.w
             .enable(FPS, !self.busy && self.state["fps_cap"].is_number());
+        self.w.enable(BROWSE, !self.busy);
+        self.w.enable(DETECT, !self.busy);
+    }
+    /// Use `dir` as the wallpaper folder, or auto-detect it (`None`), then rescan the library.
+    fn set_folder(&mut self, dir: Option<PathBuf>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.buttons();
+        self.w.text(
+            INFO,
+            if dir.is_some() {
+                "Updating the wallpaper folder…"
+            } else {
+                "Searching Steam libraries on all drives for Wallpaper Engine wallpapers…"
+            },
+        );
+        let inbox = self.inbox.clone();
+        thread::spawn(move || {
+            let result = litewall::we::steam::apply_wallpaper_dir(dir.as_deref());
+            let ok = result.is_ok();
+            inbox.post(Event::Folder(result, true));
+            if ok {
+                inbox.post(Event::Library(library::scan()));
+            }
+        });
     }
     fn request(&mut self, req: Value) {
         if self.busy {
@@ -837,41 +1051,16 @@ impl App {
     fn event(&mut self, event: Event) {
         match event {
             Event::Library(entries) => {
-                let keep = (!self.entries.is_empty()).then(|| self.w.index(LIST));
-                TILES.with_borrow_mut(|c| c.clear());
-                if self.loading.is_some() {
-                    self.loading = Some(usize::MAX);
-                }
-                self.entries = entries;
-                self.w.msg(LIST, WM_SETREDRAW, 0, 0);
-                self.w.msg(LIST, LB_RESETCONTENT, 0, 0);
-                for (i, e) in self.entries.iter().enumerate() {
-                    self.w.add(LIST, &e.label);
-                    self.w.msg(LIST, LB_SETITEMDATA, i, e.grade() as isize);
-                }
-                self.w.msg(LIST, WM_SETREDRAW, 1, 0);
-                unsafe {
-                    let _ = InvalidateRect(Some(self.w.ctl(LIST)), None, true);
-                }
+                self.all = entries;
                 self.cache_seen = library::cache_stamp();
                 let left = self.counts()[3];
                 if left > 0 {
                     self.start_batch(left);
                 }
-                self.stats();
-                self.show_editor();
-                if self.entries.is_empty() {
-                    self.w.text(NAME, "No wallpapers");
-                    self.w.text(
-                        CURRENT,
-                        "Add media to %APPDATA%\\LiteWall\\presets and reopen.",
-                    );
-                } else {
-                    self.w
-                        .select(LIST, keep.unwrap_or(0).min(self.entries.len() - 1));
-                    self.change();
-                }
+                self.fill_facets();
+                self.refilter();
             }
+
             Event::Web(on, result) => {
                 let cfg = litewall::config::Config::load();
                 self.w.msg(WEB, BM_SETCHECK, cfg.web_wallpapers as usize, 0);
@@ -886,6 +1075,30 @@ impl App {
                         Err(e) => e,
                     },
                 );
+            }
+            Event::Folder(result, changed) => {
+                if changed {
+                    self.busy = false;
+                }
+                match result {
+                    Ok(text) => {
+                        let mut lines = text.lines();
+                        self.w.text(FOLDER, lines.next().unwrap_or_default());
+                        if changed {
+                            let dirs: Vec<&str> = lines.collect();
+                            self.w.text(
+                                INFO,
+                                &if dirs.is_empty() {
+                                    "Wallpaper folder updated.".to_string()
+                                } else {
+                                    format!("Wallpapers from: {}", dirs.join("  ·  "))
+                                },
+                            );
+                        }
+                    }
+                    Err(e) => self.w.text(INFO, &e),
+                }
+                self.buttons();
             }
             Event::Loaded(i, h) => {
                 if self.loading.take() == Some(i) {
@@ -935,7 +1148,11 @@ impl App {
                 if let Some(dir)=path.parent(){let _=std::fs::create_dir_all(dir);}
                 if let Err(e)=std::fs::write(path,if on{"dark"}else{"light"}){w.text(INFO,&format!("Could not save theme: {e}"));}
             }
-            (DISPLAY,CBN_SELENDOK)|(FIT|IDLE|FPS|ORDER|EVERY,CBN_SELENDOK)=>{
+            (SEARCH, EN_CHANGE) => unsafe {
+                SetTimer(Some(w.0), SEARCH_TIMER, 250, None);
+            },
+            (FKIND | FRATING | FRES | FTAG | FGRADE | FSORT, CBN_SELCHANGE) => self.refilter(),
+            (DISPLAY,CBN_SELENDOK)|(FIT|IDLE|FPS|ORDER|EVERY|FKIND|FRATING|FRES|FTAG|FGRADE|FSORT,CBN_SELENDOK)=>{
                 unsafe{let _=InvalidateRect(Some(w.ctl(id)),None,false);}
             }
 
@@ -971,6 +1188,22 @@ impl App {
                     inbox.post(Event::Library(library::scan()));
                 });
             }
+            (DETECT, 0) => self.set_folder(None),
+            (BROWSE, 0) => {
+                if self.busy {
+                    return;
+                }
+                let cfg = litewall::config::Config::load();
+                let start = cfg.wallpaper_dir.clone().filter(|d| d.is_dir()).or_else(|| {
+                    litewall::we::steam::discover(&cfg)
+                        .workshop_dirs
+                        .into_iter()
+                        .next()
+                });
+                if let Some(dir) = unsafe { pick_folder(w.0, start.as_deref()) } {
+                    self.set_folder(Some(dir));
+                }
+            }
             (PLAY, 0) => self.request(json!({"cmd":"toggle"})),
             (CLEAR, 0) => self.request(json!({"cmd":"clear","monitor":self.device()})),
             (APPLY, 0) | (LIST, LBN_DBLCLK) => {
@@ -991,6 +1224,45 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// The shell's folder picker. Accepts the workshop folder, a Steam library or any folder
+/// of wallpapers (normalized by `steam::normalize_wallpaper_dir`).
+unsafe fn pick_folder(owner: HWND, start: Option<&std::path::Path>) -> Option<PathBuf> {
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::*;
+    // The dialog needs an STA; S_FALSE / RPC_E_CHANGED_MODE just mean COM is already up.
+    let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    let picked = (|| -> Option<PathBuf> {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let options = dialog.GetOptions().ok()?;
+        dialog
+            .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+            .ok()?;
+        let _ = dialog.SetTitle(w!(
+            "Select the Wallpaper Engine workshop folder (or its Steam library)"
+        ));
+        if let Some(dir) = start {
+            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                &HSTRING::from(dir.as_os_str()),
+                None,
+            ) {
+                let _ = dialog.SetFolder(&item);
+            }
+        }
+        // Err when the user cancels.
+        dialog.Show(Some(owner)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(name.0 as _));
+        path
+    })();
+    if init.is_ok() {
+        CoUninitialize();
+    }
+    picked
 }
 
 unsafe fn run() -> Result<()> {
@@ -1014,7 +1286,7 @@ unsafe fn run() -> Result<()> {
         CW_USEDEFAULT,
         // Fits the GRID x GRID gallery (see Window::layout).
         PANEL_X + 24 + 284 + 42,
-        65 + ROW as i32 * GRID as i32 + 269,
+        65 + SEARCH_H + ROW as i32 * GRID as i32 + 269,
         None,
         None,
         Some(instance),
@@ -1073,12 +1345,26 @@ unsafe fn run() -> Result<()> {
         hwnd: h.0 as isize,
     };
     let scan = inbox.clone();
-    thread::spawn(move || scan.post(Event::Library(library::scan())));
+    thread::spawn(move || {
+        scan.post(Event::Library(library::scan()));
+        let cfg = litewall::config::Config::load();
+        scan.post(Event::Folder(
+            Ok(litewall::we::steam::describe_location(&cfg)),
+            false,
+        ));
+    });
     let preview = inbox.clone();
     let previews = library::previews(move |i, h| preview.post(Event::Bitmap(i, h)));
     let gallery = inbox.clone();
     let tiles = library::previews(move |i, h| gallery.post(Event::Loaded(i, h)));
+    let sizes = litewall::monitors::enumerate()
+        .iter()
+        .map(|m| (m.rect.width().max(1) as u32, m.rect.height().max(1) as u32))
+        .collect();
     let mut app = App {
+        all: vec![],
+        choices: Default::default(),
+        sizes,
         drafts: litewall::config::Config::load().playlists,
         tiles,
         loading: None,
@@ -1109,15 +1395,32 @@ unsafe fn run() -> Result<()> {
             app.last = Instant::now();
         }
         match m.message {
+            // Esc clears the search first, then closes.
+            WM_KEYDOWN
+                if m.wParam.0 == VK_ESCAPE.0 as usize
+                    && GetWindowTextLengthW(w.ctl(SEARCH)) > 0 =>
+            {
+                w.text(SEARCH, "");
+            }
             WM_KEYDOWN if m.wParam.0 == VK_ESCAPE.0 as usize => {
                 DestroyWindow(h)?;
                 break;
             }
             WM_KEYDOWN
                 if m.wParam.0 == VK_RETURN.0 as usize
-                    && (m.hwnd == w.ctl(LIST) || m.hwnd == w.ctl(APPLY)) =>
+                    && (m.hwnd == w.ctl(LIST)
+                        || m.hwnd == w.ctl(APPLY)
+                        || m.hwnd == w.ctl(SEARCH)) =>
             {
                 app.action(APPLY, 0)
+            }
+            WM_KEYDOWN if m.wParam.0 == b'F' as usize && GetKeyState(VK_CONTROL.0 as i32) < 0 => {
+                let _ = SetFocus(Some(w.ctl(SEARCH)));
+                w.msg(SEARCH, 0x00B1, 0, -1); // EM_SETSEL: select all
+            }
+            WM_TIMER if m.hwnd == h && m.wParam.0 == SEARCH_TIMER => {
+                let _ = KillTimer(Some(h), SEARCH_TIMER);
+                app.refilter();
             }
             WM_MOUSEWHEEL if m.hwnd == w.ctl(LIST) => app.page(((m.wParam.0 >> 16) as i16) < 0),
             LOAD if m.hwnd == h => app.load_visible(),

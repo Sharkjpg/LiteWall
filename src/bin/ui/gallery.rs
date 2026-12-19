@@ -49,7 +49,10 @@ pub unsafe fn draw(d: &DRAWITEMSTRUCT) {
     SetBkMode(dc, TRANSPARENT);
     let selected = d.itemState.0 & ODS_SELECTED.0 != 0;
     let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
-    if matches!(d.CtlID as i32, DISPLAY | FIT | FPS | IDLE | EVERY | ORDER) {
+    if matches!(
+        d.CtlID as i32,
+        DISPLAY | FIT | FPS | IDLE | EVERY | ORDER | FKIND | FRATING | FRES | FTAG | FGRADE | FSORT
+    ) {
         fill(dc, r, if selected { solid() } else { panel() });
         if d.itemID != u32::MAX {
             let idx = Some(WPARAM(d.itemID as usize));
@@ -84,7 +87,7 @@ pub unsafe fn draw(d: &DRAWITEMSTRUCT) {
         fill(
             dc,
             r,
-            if d.CtlID == APPLY as u32 {
+            if matches!(d.CtlID as i32, APPLY | BROWSE | DETECT) {
                 panel()
             } else {
                 paper()

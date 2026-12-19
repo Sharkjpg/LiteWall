@@ -93,6 +93,9 @@ fn has_render_node() -> bool {
         .unwrap_or(false)
 }
 
+const PROP_DWIDTH: u64 = 1;
+const PROP_DHEIGHT: u64 = 2;
+
 struct Player {
     // Field order matters: the render context must go before the handle.
     render: *mut MpvRenderContext,
@@ -123,6 +126,10 @@ pub struct VideoPlayer {
     codec: String,
     hwdec: String,
     fps: f64,
+    /// Display size of the video, kept up to date from mpv property-change events (reading
+    /// it synchronously stalls the whole render loop while mpv seeks at every loop point).
+    dw: u32,
+    dh: u32,
     pub frames_shown: u64,
     pub frames_dropped: u64,
     error: Option<String>,
@@ -149,6 +156,8 @@ impl VideoPlayer {
             codec: String::new(),
             hwdec: String::new(),
             fps: 0.0,
+            dw: 0,
+            dh: 0,
             frames_shown: 0,
             frames_dropped: 0,
             error: None,
@@ -192,6 +201,8 @@ impl VideoPlayer {
             mpv.set_option(k, val)?;
         }
         mpv.initialize()?;
+        mpv.observe_i64(PROP_DWIDTH, "dwidth")?;
+        mpv.observe_i64(PROP_DHEIGHT, "dheight")?;
         let mut init = OpenGlInitParams {
             get_proc_address: get_proc,
             get_proc_address_ctx: Rc::as_ptr(&self.egl) as *mut c_void,
@@ -297,11 +308,21 @@ impl VideoPlayer {
     fn pump_events(&mut self) -> Result<(), String> {
         let Some(p) = &self.player else { return Ok(()) };
         loop {
-            let (id, err, end) = p.mpv.next_event(0.0);
-            match id {
+            let ev = p.mpv.next_event(0.0);
+            match ev.id {
                 mpv::EVENT_NONE => return Ok(()),
+                mpv::EVENT_PROPERTY_CHANGE => {
+                    if let Some((prop, value)) = ev.property {
+                        let v = value.and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
+                        match prop {
+                            PROP_DWIDTH => self.dw = v,
+                            PROP_DHEIGHT => self.dh = v,
+                            _ => {}
+                        }
+                    }
+                }
                 mpv::EVENT_END_FILE => {
-                    if let Some((reason, code)) = end {
+                    if let Some((reason, code)) = ev.end {
                         if reason == mpv::END_FILE_REASON_ERROR {
                             let e = format!(
                                 "{}: playback failed: {}",
@@ -314,9 +335,7 @@ impl VideoPlayer {
                     }
                 }
                 mpv::EVENT_SHUTDOWN => return Err("mpv shut down".into()),
-                _ => {
-                    let _ = err;
-                }
+                _ => {}
             }
         }
     }
@@ -330,16 +349,7 @@ impl VideoPlayer {
         if flags & mpv::RENDER_UPDATE_FRAME == 0 {
             return Ok(false);
         }
-        let w = p
-            .mpv
-            .get("dwidth")
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0);
-        let h = p
-            .mpv
-            .get("dheight")
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0);
+        let (w, h) = (self.dw, self.dh);
         if w == 0 || h == 0 {
             return Ok(false);
         }
@@ -394,6 +404,7 @@ impl VideoPlayer {
             self.resume_at = p.mpv.get_f64("time-pos").unwrap_or(self.resume_at);
         }
         self.player = None;
+        (self.dw, self.dh) = (0, 0);
     }
 
     pub fn decoder_active(&self) -> bool {
@@ -530,6 +541,52 @@ impl Content for VideoPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression: at every loop point mpv's core is busy seeking for ~200 ms; reading a
+    /// property synchronously in the render path froze every monitor for that long.
+    #[test]
+    fn looping_video_never_blocks_the_render_loop() {
+        let dir = std::env::temp_dir().join(format!("litewall-loop-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let clip = dir.join("loop.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=1280x720:rate=60:duration=0.5")
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&clip)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !made {
+            eprintln!("skipping: ffmpeg/libx264 unavailable");
+            return;
+        }
+        std::env::set_var("LITEWALL_ALLOW_SOFTWARE", "1");
+        let gfx = match Gfx::new() {
+            Ok(g) => g,
+            Err(e) => return eprintln!("skipping: {e}"),
+        };
+        let mgr = DeviceManager::new(&gfx).unwrap();
+        let mut v = match VideoPlayer::open(&mgr, &clip) {
+            Ok(v) => v,
+            Err(e) => return eprintln!("skipping: {e}"),
+        };
+        // Several loop points of the 0.5 s clip.
+        let end = Instant::now() + Duration::from_secs(3);
+        let mut worst = Duration::ZERO;
+        let first = v.frames_shown;
+        while Instant::now() < end {
+            let t = Instant::now();
+            v.update(&gfx, t).unwrap();
+            worst = worst.max(t.elapsed());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(v.frames_shown - first > 60, "video did not play");
+        assert!(
+            worst < Duration::from_millis(50),
+            "update() blocked for {worst:?}"
+        );
+    }
 
     #[test]
     fn video_extensions() {

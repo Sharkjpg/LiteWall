@@ -913,6 +913,7 @@ dependencies = [
  "windows",
  "windows-core",
  "x11-dl",
+ "zbus",
 ]
 
 [[package]]
