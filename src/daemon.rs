@@ -461,6 +461,30 @@ impl Daemon {
         self.assign_selected(None);
     }
     fn assign_selected(&mut self, indices: Option<&[usize]>) {
+        // Release wallpapers no surface will show *before* loading new ones, so a switch
+        // never holds the old and the new content on the GPU at the same time.
+        let wanted: Vec<String> = (0..self.surfaces.len())
+            .filter_map(|i| {
+                if indices.is_some_and(|v| !v.contains(&i)) {
+                    self.surfaces[i].key.clone()
+                } else {
+                    self.cfg
+                        .monitors
+                        .get(self.surfaces[i].mon.short_name())
+                        .map(|a| loader::canonical_key(&a.path))
+                }
+            })
+            .collect();
+        let before = self.slots.len();
+        self.slots.retain(|k, _| wanted.contains(k));
+        if self.slots.len() != before {
+            for s in &mut self.surfaces {
+                if s.key.as_ref().is_some_and(|k| !self.slots.contains_key(k)) {
+                    s.key = None;
+                }
+            }
+            self.gfx.trim();
+        }
         for i in 0..self.surfaces.len() {
             if indices.is_some_and(|v| !v.contains(&i)) {
                 continue;
