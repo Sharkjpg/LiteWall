@@ -171,6 +171,29 @@ pub struct RenderNode {
     children: Vec<RenderNode>,
 }
 
+impl RenderNode {
+    pub fn gpu_usage(
+        &self,
+        l: &mut crate::vram::Ledger,
+        seen: &mut std::collections::HashSet<usize>,
+    ) {
+        if let Some(t) = &self.tex {
+            for srv in &t.srvs {
+                super::render::ledger_srv(l, seen, "particle textures", srv);
+            }
+        }
+        if let Some((_, cap)) = &self.vb {
+            l.add(
+                "particle vertex buffers",
+                *cap as u64 * std::mem::size_of::<Vertex>() as u64,
+            );
+        }
+        for c in &self.children {
+            c.gpu_usage(l, seen);
+        }
+    }
+}
+
 fn material_user_colors(
     vfs: &Vfs,
     desc: &SystemDesc,

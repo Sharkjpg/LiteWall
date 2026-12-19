@@ -125,6 +125,31 @@ pub fn is_custom_layer_shader(shader: &str) -> bool {
 }
 
 impl EffectStack {
+    pub fn gpu_usage(
+        &self,
+        l: &mut crate::vram::Ledger,
+        seen: &mut std::collections::HashSet<usize>,
+    ) {
+        for (key, (tex, ..)) in &self.pool {
+            l.add(
+                if key.2 == DXGI_FORMAT_R16G16B16A16_FLOAT.0 {
+                    "effect render targets (RGBA16F)"
+                } else {
+                    "effect render targets (RGBA8)"
+                },
+                crate::gfx::tex2d_bytes(tex),
+            );
+        }
+        if let Some((t, ..)) = &self.screen_copy {
+            l.add("effect screen copy", crate::gfx::tex2d_bytes(t));
+        }
+        for t in self.textures.values().flatten() {
+            for srv in &t.srvs {
+                super::render::ledger_srv(l, seen, "effect textures", srv);
+            }
+        }
+    }
+
     pub fn trim(&mut self) {
         self.pool.clear();
         self.screen_copy = None;

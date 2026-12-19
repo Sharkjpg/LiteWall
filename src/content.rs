@@ -58,6 +58,8 @@ pub trait Content {
     fn time(&self, _now: Instant) -> f32 {
         0.0
     }
+    /// Add the GPU resources this content holds to `l` (for `litewall vram`).
+    fn gpu_usage(&self, _l: &mut crate::vram::Ledger) {}
 }
 
 /// Pausable monotonic clock.

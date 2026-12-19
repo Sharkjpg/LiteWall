@@ -118,7 +118,65 @@ pub fn compile(src: &str, name: &str, entry: &str, target: &str) -> Result<Vec<u
     }
 }
 
+/// Bytes held by a 2D texture (all mips and slices), from its description.
+pub fn tex2d_bytes(t: &ID3D11Texture2D) -> u64 {
+    let mut d = D3D11_TEXTURE2D_DESC::default();
+    unsafe { t.GetDesc(&mut d) };
+    crate::vram::tex_bytes(
+        d.Format.0 as u32,
+        d.Width,
+        d.Height,
+        d.MipLevels,
+        d.ArraySize,
+    )
+}
+
+/// Bytes of the texture a view points at (the whole resource, not just the viewed slice).
+pub fn srv_bytes(v: &ID3D11ShaderResourceView) -> u64 {
+    unsafe {
+        v.GetResource()
+            .ok()
+            .and_then(|r| r.cast::<ID3D11Texture2D>().ok())
+            .map(|t| tex2d_bytes(&t))
+            .unwrap_or(0)
+    }
+}
+
+/// This process's video memory use as DXGI reports it (bytes).
+pub struct VideoMemory {
+    pub local: u64,
+    pub local_budget: u64,
+    pub non_local: u64,
+}
+
 impl Gfx {
+    /// Dedicated (local) and shared (non-local) GPU memory used by this process.
+    pub fn video_memory(&self) -> Option<VideoMemory> {
+        unsafe {
+            let adapter: IDXGIAdapter3 = self
+                .device
+                .cast::<IDXGIDevice>()
+                .ok()?
+                .GetAdapter()
+                .ok()?
+                .cast()
+                .ok()?;
+            let mut local = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            let mut non_local = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            adapter
+                .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut local)
+                .ok()?;
+            adapter
+                .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &mut non_local)
+                .ok()?;
+            Some(VideoMemory {
+                local: local.CurrentUsage,
+                local_budget: local.Budget,
+                non_local: non_local.CurrentUsage,
+            })
+        }
+    }
+
     /// Release context-held references before asking the driver to trim caches.
     pub fn trim(&self) {
         unsafe {

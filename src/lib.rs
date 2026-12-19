@@ -17,6 +17,7 @@ pub mod media;
 pub mod monitors;
 pub mod occlusion;
 pub mod smoke;
+pub mod vram;
 pub mod we;
 
 #[cfg(windows)]

@@ -692,6 +692,23 @@ impl VideoPlayer {
 }
 
 impl Content for VideoPlayer {
+    fn gpu_usage(&self, l: &mut crate::vram::Ledger) {
+        // Every cached plane view points into the decoder's own surface array (MF-owned DPB).
+        let mut seen: Vec<*mut std::ffi::c_void> = Vec::new();
+        for (y, _) in self.planes.iter().flatten() {
+            if let Ok(r) = unsafe { y.GetResource() } {
+                let raw = r.as_raw();
+                if !seen.contains(&raw) {
+                    seen.push(raw);
+                    l.add("video decoder surfaces (MF pool)", crate::gfx::srv_bytes(y));
+                }
+            }
+        }
+        if let Some((t, ..)) = &self.tex {
+            l.add("video copy texture", crate::gfx::tex2d_bytes(t));
+        }
+    }
+
     fn describe(&self) -> String {
         let (w, h, fd) = self
             .reader

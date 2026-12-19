@@ -169,6 +169,12 @@ impl ImageContent {
 }
 
 impl Content for ImageContent {
+    fn gpu_usage(&self, l: &mut crate::vram::Ledger) {
+        for f in &self.frames {
+            l.add("image frames", crate::gfx::tex2d_bytes(&f._tex));
+        }
+    }
+
     fn describe(&self) -> String {
         if self.animated() {
             format!(

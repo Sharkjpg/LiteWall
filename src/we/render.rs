@@ -375,6 +375,22 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
     })
 }
 
+/// Add the texture behind `srv` to the ledger once, however many layers, effects or
+/// particle systems reference it.
+pub fn ledger_srv(
+    l: &mut crate::vram::Ledger,
+    seen: &mut std::collections::HashSet<usize>,
+    category: &'static str,
+    srv: &ID3D11ShaderResourceView,
+) {
+    use windows::core::Interface;
+    if let Ok(r) = unsafe { srv.GetResource() } {
+        if seen.insert(r.as_raw() as usize) {
+            l.add(category, crate::gfx::srv_bytes(srv));
+        }
+    }
+}
+
 pub fn texture_path(name: &str) -> String {
     let n = name.trim_start_matches('/');
     if n.ends_with(".tex") {
@@ -745,6 +761,27 @@ impl SceneContent {
 }
 
 impl Content for SceneContent {
+    fn gpu_usage(&self, l: &mut crate::vram::Ledger) {
+        let mut seen = std::collections::HashSet::new();
+        for t in self.textures.values().flatten() {
+            for srv in &t.srvs {
+                ledger_srv(l, &mut seen, "scene textures", srv);
+            }
+        }
+        self.effects.gpu_usage(l, &mut seen);
+        for p in &self.particles {
+            p.node.gpu_usage(l, &mut seen);
+        }
+        for v in &self.videos {
+            if let Ok(r) = unsafe { v.rtv.GetResource() } {
+                if let Ok(t) = windows::core::Interface::cast::<ID3D11Texture2D>(&r) {
+                    l.add("scene video targets", crate::gfx::tex2d_bytes(&t));
+                }
+            }
+            v.player.gpu_usage(l);
+        }
+    }
+
     fn issues(&self) -> Vec<String> {
         self.warnings.clone()
     }
