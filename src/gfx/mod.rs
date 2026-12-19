@@ -667,6 +667,45 @@ impl Gfx {
         Ok((tex, srv))
     }
 
+    /// Single-mip RGBA8 texture meant to be refilled with `UpdateSubresource` (streamed
+    /// animation frames).
+    pub fn texture_rgba_updatable(
+        &self,
+        w: u32,
+        h: u32,
+        rgba: &[u8],
+    ) -> Result<(ID3D11Texture2D, ID3D11ShaderResourceView)> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let init = D3D11_SUBRESOURCE_DATA {
+            pSysMem: rgba.as_ptr() as *const _,
+            SysMemPitch: w * 4,
+            SysMemSlicePitch: 0,
+        };
+        let mut tex = None;
+        unsafe {
+            self.device
+                .CreateTexture2D(&desc, Some(&init), Some(&mut tex))
+                .map_err(werr("CreateTexture2D(updatable)"))?;
+        }
+        let tex = tex.unwrap();
+        let srv = self.srv(&tex, DXGI_FORMAT_R8G8B8A8_UNORM)?;
+        Ok((tex, srv))
+    }
+
     /// Render target texture usable both as RTV and SRV (offscreen passes, snapshots).
     pub fn render_texture(
         &self,
