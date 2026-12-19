@@ -57,6 +57,16 @@ struct LayerFx {
 }
 
 type NamedRt = (ID3D11ShaderResourceView, ID3D11RenderTargetView, u32, u32);
+type RtPool = crate::vram::GenPool<
+    (u32, u32, i32, usize),
+    (
+        ID3D11Texture2D,
+        ID3D11RenderTargetView,
+        ID3D11ShaderResourceView,
+    ),
+>;
+type ScreenCopies =
+    crate::vram::GenPool<(u32, u32, i32), (ID3D11Texture2D, ID3D11ShaderResourceView)>;
 
 pub struct EffectStack {
     layers: HashMap<i64, LayerFx>,
@@ -65,17 +75,9 @@ pub struct EffectStack {
     shared: super::render::TexCache,
     white: ID3D11ShaderResourceView,
     /// Ping-pong and named targets by (w, h, format, slot); stale shapes are evicted.
-    pool: crate::vram::GenPool<
-        (u32, u32, i32, usize),
-        (
-            ID3D11Texture2D,
-            ID3D11RenderTargetView,
-            ID3D11ShaderResourceView,
-        ),
-    >,
+    pool: RtPool,
     /// Copies of the target drawn so far, by (w, h, format): one per monitor size.
-    screen_copies:
-        crate::vram::GenPool<(u32, u32, i32), (ID3D11Texture2D, ID3D11ShaderResourceView)>,
+    screen_copies: ScreenCopies,
     active: usize,
     pub skipped: Vec<String>,
     /// Shaders that read the audio spectrum; they render as if silent.
