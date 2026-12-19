@@ -10,11 +10,17 @@ const USAGE: &str = "LiteWall - native live wallpaper engine
 USAGE:
   litewall set <monitor> <path|folder|workshop:ID> [--fit cover|contain|stretch]
   litewall clear <monitor>
+  litewall playlist <monitor> <seconds> <wallpaper>... [--random] | playlist <monitor> stop
   litewall web [on|off]                        opt-in web wallpapers (WebView2); no arg = show
   litewall pause | resume | toggle
   litewall list                    monitors and their wallpapers
   litewall status [--json]         daemon state, memory, per-monitor playback
   litewall reload                  re-read config and rebuild surfaces
+  litewall wallpaper-dir [auto|<folder>]   where wallpapers are read from; no arg = show
+  litewall detect                  rescan drives for Steam libraries / the WE workshop folder
+  litewall search [query] [--facets|--json]  find wallpapers by title and Wallpaper Engine tags
+                                   e.g. type:video res:4k -rating:mature tag:anime
+  litewall plasma [on|off]         KDE Plasma: widgets over the live wallpaper (off restores Plasma's)
   litewall start | stop            start / stop the background daemon
   litewall snapshot <monitor> <out.png>
   litewall presets [--type video|scene|web|application] [--json]   Wallpaper Engine presets
@@ -29,10 +35,16 @@ const USAGE: &str = "LiteWall - native live wallpaper engine
 USAGE:
   litewall set <monitor> <path|folder|workshop:ID> [--fit cover|contain|stretch]
   litewall clear <monitor>
+  litewall playlist <monitor> <seconds> <wallpaper>... [--random] | playlist <monitor> stop
   litewall pause | resume | toggle
   litewall list                    monitors and their wallpapers
   litewall status [--json]         daemon state, memory, per-monitor playback
   litewall reload                  re-read config and rebuild surfaces
+  litewall wallpaper-dir [auto|<folder>]   where wallpapers are read from; no arg = show
+  litewall detect                  rescan drives for Steam libraries / the WE workshop folder
+  litewall search [query] [--facets|--json]  find wallpapers by title and Wallpaper Engine tags
+                                   e.g. type:video res:4k -rating:mature tag:anime
+  litewall plasma [on|off]         KDE Plasma: widgets over the live wallpaper (off restores Plasma's)
   litewall start | stop            start / stop the background daemon
   litewall snapshot <monitor> <out.png>
   litewall presets [--type video|scene|web|application] [--json]   Wallpaper Engine presets
@@ -194,6 +206,42 @@ fn run(args: &[String]) -> Result<i32, String> {
             json!({"cmd": "clear", "monitor": pos.get(1).map(|s| s.as_str()).unwrap_or("all")}),
             false,
         )?)),
+        "playlist" => {
+            // litewall playlist <monitor> stop
+            // litewall playlist <monitor> <seconds> <wallpaper> <wallpaper>... [--random] [--fit F]
+            let monitor = pos.get(1).map(|s| s.as_str()).unwrap_or("all");
+            if pos.get(2).map(|s| s.as_str()) == Some("stop") {
+                return Ok(print_resp(&send(
+                    json!({"cmd": "stop_playlist", "monitor": monitor}),
+                    false,
+                )?));
+            }
+            let seconds: u64 = pos
+                .get(2)
+                .and_then(|s| s.parse().ok())
+                .ok_or("usage: litewall playlist <monitor> <seconds> <wallpaper>... | stop")?;
+            let items: Vec<String> = pos[3.min(pos.len())..]
+                .iter()
+                .map(|p| {
+                    let p = std::path::Path::new(p.as_str());
+                    std::path::absolute(p)
+                        .unwrap_or_else(|_| p.to_path_buf())
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect();
+            let playlist = litewall::config::Playlist {
+                items,
+                seconds,
+                random: has("--random"),
+                active: true,
+            };
+            Ok(print_resp(&send(
+                json!({"cmd": "playlist", "monitor": monitor, "playlist": playlist,
+                       "fit": flag("--fit").unwrap_or_else(|| "cover".into())}),
+                true,
+            )?))
+        }
         "pause" | "resume" | "toggle" | "reload" => {
             Ok(print_resp(&send(json!({"cmd": cmd}), cmd == "resume")?))
         }
@@ -231,6 +279,97 @@ fn run(args: &[String]) -> Result<i32, String> {
                     Ok(0)
                 }
             }
+        }
+        "wallpaper-dir" | "folder" => {
+            use litewall::we::steam;
+            match pos.get(1).map(|s| s.as_str()) {
+                None => {
+                    let cfg = litewall::config::Config::load();
+                    println!("{}", steam::describe_location(&cfg).replace('\n', "\n  "));
+                    Ok(0)
+                }
+                Some("auto") => {
+                    println!(
+                        "{}",
+                        steam::apply_wallpaper_dir(None)?.replace('\n', "\n  ")
+                    );
+                    Ok(0)
+                }
+                Some(p) => {
+                    let p = std::path::PathBuf::from(abs(p));
+                    if !p.is_dir() {
+                        return Err(format!("{} is not a folder", p.display()));
+                    }
+                    println!(
+                        "{}",
+                        steam::apply_wallpaper_dir(Some(&p))?.replace('\n', "\n  ")
+                    );
+                    Ok(0)
+                }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        "plasma" => {
+            // KDE Plasma: draw behind Plasma's see-through desktop so widgets stay on top.
+            let on = match pos.get(1).map(|s| s.as_str()) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => {
+                    let cfg = litewall::config::Config::load();
+                    println!(
+                        "Plasma integration: {}",
+                        if cfg.plasma_integration { "on" } else { "off" }
+                    );
+                    return Ok(0);
+                }
+            };
+            let mut cfg = litewall::config::Config::load();
+            cfg.plasma_integration = on;
+            cfg.save().map_err(|e| format!("save config: {e}"))?;
+            if !on {
+                match litewall::desktop::plasma::restore_plasma_wallpaper() {
+                    Ok(n) => println!("Restored Plasma's previous wallpaper on {n} desktop(s)."),
+                    Err(e) => eprintln!("Couldn't restore Plasma's wallpaper: {e}"),
+                }
+            }
+            // The daemon sets the integration up when it starts: restart it if running.
+            if litewall::ipc::request(&json!({"cmd": "quit"})).is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                litewall::ipc::start_daemon()?;
+            }
+            println!("Plasma integration {}", if on { "on" } else { "off" });
+            Ok(0)
+        }
+        "detect" => {
+            use litewall::we::steam;
+            let t = std::time::Instant::now();
+            let scanned = steam::rescan();
+            let listed = steam::listed_libraries();
+            println!("Steam libraries ({:.1}s scan):", t.elapsed().as_secs_f64());
+            for l in steam::steam_libraries() {
+                let ws = steam::workshop_dir_of(&l);
+                let n = steam::count_projects(&ws);
+                println!(
+                    "  {}  [{}]{}",
+                    l.display(),
+                    match (listed.contains(&l), scanned.contains(&l)) {
+                        (true, true) => "listed+scanned",
+                        (true, false) => "listed by Steam",
+                        _ => "found by scan",
+                    },
+                    if ws.is_dir() {
+                        format!("  -> Wallpaper Engine workshop: {n} wallpapers")
+                    } else {
+                        String::new()
+                    }
+                );
+            }
+            let cfg = litewall::config::Config::load();
+            println!(
+                "In use: {}",
+                steam::describe_location(&cfg).replace('\n', "\n  ")
+            );
+            Ok(0)
         }
         "start" => {
             start_daemon()?;
@@ -351,6 +490,71 @@ fn run(args: &[String]) -> Result<i32, String> {
                 }
                 left = now;
             }
+            Ok(0)
+        }
+        "search" => {
+            // Search the library with Wallpaper Engine's tags (see `litewall::search`).
+            let query = pos[1..]
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let cfg = litewall::config::Config::load();
+            let items = litewall::compat::items(&cfg);
+            let metas = litewall::search::metas(&items);
+            let cache = litewall::compat::Cache::load();
+            let grades: Vec<_> = items.iter().map(|i| cache.verdict(i).grade).collect();
+            if has("--facets") {
+                let f = litewall::search::facets(metas.iter());
+                for (name, list) in [
+                    ("Type", &f.kinds),
+                    ("Age rating", &f.ratings),
+                    ("Resolution", &f.resolutions),
+                    ("Tags", &f.tags),
+                ] {
+                    let parts: Vec<String> =
+                        list.iter().map(|(k, n)| format!("{k} ({n})")).collect();
+                    println!("{name}: {}", parts.join(", "));
+                }
+                return Ok(0);
+            }
+            let cands: Vec<litewall::search::Candidate> = items
+                .iter()
+                .zip(&metas)
+                .zip(&grades)
+                .map(|((i, m), g)| litewall::search::Candidate {
+                    title: &i.title,
+                    meta: m,
+                    grade: *g,
+                })
+                .collect();
+            let filter = litewall::search::Filter {
+                text: query,
+                ..Default::default()
+            };
+            let mut hits = filter.apply(&cands, &[]);
+            hits.sort_by_cached_key(|&i| items[i].title.to_lowercase());
+            for &i in &hits {
+                let m = &metas[i];
+                if has("--json") {
+                    println!(
+                        "{}",
+                        json!({"title": items[i].title, "spec": items[i].spec, "type": m.kind,
+                               "rating": m.rating, "resolution": m.resolution(), "size": m.size,
+                               "tags": m.tags, "grade": grades[i].as_str()})
+                    );
+                } else {
+                    println!(
+                        "{:<7} {:<11} {:<26} {:<44} {}",
+                        grades[i].as_str(),
+                        m.kind,
+                        m.resolution(),
+                        items[i].title.chars().take(44).collect::<String>(),
+                        m.tags.join(", ")
+                    );
+                }
+            }
+            eprintln!("{} of {} wallpapers", hits.len(), items.len());
             Ok(0)
         }
         "compat" => {

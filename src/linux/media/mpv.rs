@@ -46,6 +46,13 @@ pub struct Event {
 }
 
 #[repr(C)]
+pub struct EventProperty {
+    pub name: *const c_char,
+    pub format: c_int,
+    pub data: *mut c_void,
+}
+
+#[repr(C)]
 pub struct EventEndFile {
     pub reason: c_int,
     pub error: c_int,
@@ -67,6 +74,8 @@ pub const EVENT_END_FILE: c_int = 7;
 pub const EVENT_FILE_LOADED: c_int = 8;
 pub const EVENT_VIDEO_RECONFIG: c_int = 17;
 pub const EVENT_PLAYBACK_RESTART: c_int = 21;
+pub const EVENT_PROPERTY_CHANGE: c_int = 22;
+pub const FORMAT_INT64: c_int = 4;
 pub const END_FILE_REASON_ERROR: c_int = 4;
 
 type FnCreate = unsafe extern "C" fn() -> *mut MpvHandle;
@@ -78,6 +87,7 @@ type FnSetPropertyString = FnSetOptionString;
 type FnGetPropertyString = unsafe extern "C" fn(*mut MpvHandle, *const c_char) -> *mut c_char;
 type FnFree = unsafe extern "C" fn(*mut c_void);
 type FnCommand = unsafe extern "C" fn(*mut MpvHandle, *mut *const c_char) -> c_int;
+type FnObserveProperty = unsafe extern "C" fn(*mut MpvHandle, u64, *const c_char, c_int) -> c_int;
 type FnWaitEvent = unsafe extern "C" fn(*mut MpvHandle, f64) -> *mut Event;
 type FnErrorString = unsafe extern "C" fn(c_int) -> *const c_char;
 type FnClientApiVersion = unsafe extern "C" fn() -> u64;
@@ -103,6 +113,7 @@ pub struct Lib {
     pub free: FnFree,
     pub command: FnCommand,
     pub wait_event: FnWaitEvent,
+    pub observe_property: FnObserveProperty,
     pub error_string: FnErrorString,
     pub client_api_version: FnClientApiVersion,
     pub render_create: FnRenderCreate,
@@ -138,6 +149,7 @@ fn load() -> Result<Lib, String> {
                     free: sym!("mpv_free"),
                     command: sym!("mpv_command"),
                     wait_event: sym!("mpv_wait_event"),
+                    observe_property: sym!("mpv_observe_property"),
                     error_string: sym!("mpv_error_string"),
                     client_api_version: sym!("mpv_client_api_version"),
                     render_create: sym!("mpv_render_context_create"),
@@ -181,6 +193,17 @@ impl Lib {
         let v = unsafe { (self.client_api_version)() };
         ((v >> 16) as u32, (v & 0xffff) as u32)
     }
+}
+
+/// One event from [`Handle::next_event`].
+#[derive(Default)]
+pub struct NextEvent {
+    pub id: c_int,
+    pub error: c_int,
+    /// `EVENT_END_FILE`: (reason, error).
+    pub end: Option<(c_int, c_int)>,
+    /// `EVENT_PROPERTY_CHANGE` of an observed integer property: (id, value).
+    pub property: Option<(u64, Option<i64>)>,
 }
 
 /// An mpv player handle (destroyed on drop).
@@ -257,12 +280,26 @@ impl Handle {
         }
     }
 
+    /// Have mpv report changes of an integer property as `EVENT_PROPERTY_CHANGE` events
+    /// tagged with `id` (the current value is reported first). Unlike [`Handle::get`], reading
+    /// a property this way never waits for mpv's core, which can be busy for a few hundred
+    /// milliseconds (e.g. seeking back to the start of a looping file).
+    pub fn observe_i64(&self, id: u64, name: &str) -> Result<(), String> {
+        let n = cstr(name);
+        let r = unsafe { (self.lib.observe_property)(self.h, id, n.as_ptr(), FORMAT_INT64) };
+        if r < 0 {
+            Err(format!("mpv observe {name}: {}", self.lib.err(r)))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Next pending event (non-blocking with `timeout = 0`). `EVENT_NONE` when there is none.
-    pub fn next_event(&self, timeout: f64) -> (c_int, c_int, Option<(c_int, c_int)>) {
+    pub fn next_event(&self, timeout: f64) -> NextEvent {
         unsafe {
             let e = (self.lib.wait_event)(self.h, timeout);
             if e.is_null() {
-                return (EVENT_NONE, 0, None);
+                return NextEvent::default();
             }
             let e = &*e;
             let end = if e.event_id == EVENT_END_FILE && !e.data.is_null() {
@@ -271,7 +308,23 @@ impl Handle {
             } else {
                 None
             };
-            (e.event_id, e.error, end)
+            let property = if e.event_id == EVENT_PROPERTY_CHANGE && !e.data.is_null() {
+                let p = &*(e.data as *const EventProperty);
+                // An unavailable property (e.g. no video yet) arrives with no data.
+                Some((
+                    e.reply_userdata,
+                    (p.format == FORMAT_INT64 && !p.data.is_null())
+                        .then(|| *(p.data as *const i64)),
+                ))
+            } else {
+                None
+            };
+            NextEvent {
+                id: e.event_id,
+                error: e.error,
+                end,
+                property,
+            }
         }
     }
 }

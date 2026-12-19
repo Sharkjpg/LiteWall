@@ -393,6 +393,15 @@ impl Cache {
             .or_else(|| self.get(item))
             .unwrap_or(Verdict::new(Grade::Unknown, vec![]))
     }
+    /// `verdict`, except that while a check may still be running the marker left by a probe
+    /// in progress counts as Unknown: it only means a crash once the checker has exited.
+    pub fn verdict_during(&self, item: &Item, checking: bool) -> Verdict {
+        let v = self.verdict(item);
+        if checking && v.reasons.iter().any(|r| r == PROBE_MARKER) {
+            return Verdict::new(Grade::Unknown, vec![]);
+        }
+        v
+    }
     pub fn put(&mut self, item: &Item, v: &Verdict, issues: &[String]) {
         self.entries.insert(
             item.spec.to_lowercase(),
@@ -413,6 +422,10 @@ impl Cache {
         std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
     }
 }
+
+/// Saved as the (red) reason before a wallpaper is probed and replaced by the real grade.
+/// It stays only if the process dies inside the probe.
+const PROBE_MARKER: &str = "LiteWall crashed while checking this wallpaper";
 
 /// How many items still need a GPU check.
 pub fn pending() -> usize {
@@ -525,10 +538,7 @@ pub fn check(
                 // never retried in a loop.
                 cache.put(
                     item,
-                    &Verdict::new(
-                        Grade::Red,
-                        vec!["LiteWall crashed while checking this wallpaper".into()],
-                    ),
+                    &Verdict::new(Grade::Red, vec![PROBE_MARKER.into()]),
                     &[],
                 );
                 cache.save()?;
@@ -585,6 +595,33 @@ mod tests {
                 "1 other rendering difference(s)"
             ]
         );
+    }
+
+    #[test]
+    fn probe_marker_is_a_crash_only_after_the_checker_exits() {
+        let item = Item {
+            spec: "/w/A.mp4".into(),
+            title: "A".into(),
+            stamp: "1".into(),
+            kind: "file".into(),
+            preview: None,
+            fixed: None,
+        };
+        let mut cache = Cache {
+            entries: Default::default(),
+        };
+        let marker = Verdict::new(Grade::Red, vec![PROBE_MARKER.into()]);
+        cache.put(&item, &marker, &[]);
+        assert_eq!(cache.verdict_during(&item, true).grade, Grade::Unknown);
+        assert_eq!(cache.verdict_during(&item, false).grade, Grade::Red);
+        // Real results show at once, also while other wallpapers are still being checked.
+        for (grade, why) in [
+            (Grade::Green, vec![]),
+            (Grade::Red, vec!["no codec".into()]),
+        ] {
+            cache.put(&item, &Verdict::new(grade, why), &[]);
+            assert_eq!(cache.verdict_during(&item, true).grade, grade);
+        }
     }
 
     #[test]

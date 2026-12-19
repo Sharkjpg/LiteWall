@@ -17,12 +17,15 @@ use windows::{
     Win32::{System::Com::*, UI::Shell::*},
 };
 
+#[derive(Clone)]
 pub struct Entry {
     pub label: String,
     pub spec: String,
     pub preview: Option<PathBuf>,
     pub item: Item,
     pub verdict: Verdict,
+    /// Wallpaper Engine's type, age rating, resolution and genre tags (for search).
+    pub meta: litewall::search::Meta,
 }
 
 impl Entry {
@@ -34,9 +37,12 @@ impl Entry {
 pub fn scan() -> Vec<Entry> {
     let cfg = Config::load();
     let cache = Cache::load();
-    let mut entries: Vec<Entry> = compat::items(&cfg)
+    let items = compat::items(&cfg);
+    let metas = litewall::search::metas(&items);
+    let mut entries: Vec<Entry> = items
         .into_iter()
-        .map(|item| Entry {
+        .zip(metas)
+        .map(|(item, meta)| Entry {
             label: if item.kind == "file" {
                 item.title.clone()
             } else {
@@ -44,8 +50,10 @@ pub fn scan() -> Vec<Entry> {
             },
             spec: item.spec.clone(),
             preview: item.preview.clone(),
-            verdict: cache.verdict(&item),
+            // A check from an earlier window may still be running; the checker settles these.
+            verdict: cache.verdict_during(&item, true),
             item,
+            meta,
         })
         .collect();
     entries.sort_by_cached_key(|e| (e.label.to_lowercase(), e.spec.to_lowercase()));
@@ -53,12 +61,50 @@ pub fn scan() -> Vec<Entry> {
     entries
 }
 
+/// Indices of `entries` that match `filter`, in display order.
+pub fn view(
+    entries: &[Entry],
+    filter: &litewall::search::Filter,
+    displays: &[(u32, u32)],
+) -> Vec<usize> {
+    let items: Vec<litewall::search::Candidate> = entries
+        .iter()
+        .map(|e| litewall::search::Candidate {
+            title: &e.item.title,
+            meta: &e.meta,
+            grade: e.grade(),
+        })
+        .collect();
+    filter.apply(&items, displays)
+}
+
+/// One line about a wallpaper: type, resolution, age rating and genre tags.
+pub fn describe(e: &Entry) -> String {
+    let m = &e.meta;
+    let mut parts: Vec<String> = vec![m.kind.clone()];
+    match (m.resolution(), m.size) {
+        ("", _) => {}
+        (r, Some((w, h))) if !r.ends_with(&format!("{w} x {h}")) => {
+            parts.push(format!("{w} x {h}"))
+        }
+        (r, _) => parts.push(r.to_string()),
+    }
+    if m.rating != "Unrated" {
+        parts.push(m.rating.clone());
+    }
+    if !m.tags.is_empty() {
+        parts.push(m.tags.join(", "));
+    }
+    parts.join("  ·  ")
+}
+
 /// Re-read cached grades (written incrementally by a background `litewall compat`).
-pub fn regrade(entries: &mut [Entry]) -> bool {
+/// `checking`: the checker is still running, so a probe in progress is not a crash yet.
+pub fn regrade(entries: &mut [Entry], checking: bool) -> bool {
     let cache = Cache::load();
     let mut changed = false;
     for e in entries {
-        let v = cache.verdict(&e.item);
+        let v = cache.verdict_during(&e.item, checking);
         if v != e.verdict {
             e.verdict = v;
             changed = true;
@@ -144,9 +190,9 @@ pub struct Thumb {
 }
 
 #[cfg(not(windows))]
-pub const THUMB_W: u32 = 232;
+pub const THUMB_W: u32 = 284;
 #[cfg(not(windows))]
-pub const THUMB_H: u32 = 196;
+pub const THUMB_H: u32 = 224;
 
 /// Where the freedesktop thumbnail spec keeps a file's thumbnail, if a file
 /// manager already made one (this is how videos get a preview).
@@ -170,8 +216,9 @@ fn cached_thumbnail(path: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Decode a wallpaper's preview (or the file itself when it is an image).
 #[cfg(not(windows))]
-fn thumbnail(path: &Path) -> Option<Thumb> {
+fn decode(path: &Path) -> Option<image::DynamicImage> {
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -193,12 +240,67 @@ fn thumbnail(path: &Path) -> Option<Thumb> {
     limits.max_image_height = Some(16384);
     limits.max_alloc = Some(512 << 20);
     reader.limits(limits);
-    let img = reader.decode().ok()?.thumbnail(THUMB_W, THUMB_H).to_rgba8();
-    Some(Thumb {
+    reader.decode().ok()
+}
+
+#[cfg(not(windows))]
+fn thumb(img: image::RgbaImage) -> Thumb {
+    Thumb {
         width: img.width(),
         height: img.height(),
         rgba: img.into_raw(),
-    })
+    }
+}
+
+#[cfg(not(windows))]
+fn thumbnail(path: &Path) -> Option<Thumb> {
+    Some(thumb(decode(path)?.thumbnail(THUMB_W, THUMB_H).to_rgba8()))
+}
+
+/// A gallery tile: the preview scaled to cover exactly `w` x `h` (centre-cropped).
+#[cfg(not(windows))]
+pub fn tile(path: &Path, w: u32, h: u32) -> Option<Thumb> {
+    let img = decode(path)?;
+    let (iw, ih) = (img.width().max(1), img.height().max(1));
+    let s = (w as f32 / iw as f32).max(h as f32 / ih as f32);
+    let (tw, th) = (
+        ((iw as f32 * s).ceil() as u32).max(w),
+        ((ih as f32 * s).ceil() as u32).max(h),
+    );
+    let img = img.thumbnail_exact(tw, th);
+    Some(thumb(
+        img.crop_imm((tw - w) / 2, (th - h) / 2, w, h).to_rgba8(),
+    ))
+}
+
+/// Decode gallery tiles on one worker thread, newest request first (the tiles in view),
+/// each requested entry once.
+#[cfg(not(windows))]
+pub fn tiles(
+    w: u32,
+    h: u32,
+    notify: impl Fn(usize, Option<Thumb>) + Send + 'static,
+) -> Sender<(usize, PathBuf)> {
+    let (tx, rx) = mpsc::channel::<(usize, PathBuf)>();
+    thread::spawn(move || {
+        let mut stack: Vec<(usize, PathBuf)> = Vec::new();
+        loop {
+            if stack.is_empty() {
+                match rx.recv() {
+                    Ok(r) => stack.push(r),
+                    Err(_) => return,
+                }
+            }
+            for r in rx.try_iter() {
+                stack.retain(|(i, _)| *i != r.0);
+                stack.push(r);
+            }
+            if let Some((i, path)) = stack.pop() {
+                notify(i, tile(&path, w, h));
+            }
+        }
+    });
+    tx
 }
 
 /// Decode previews on one worker thread; only the newest request is served.

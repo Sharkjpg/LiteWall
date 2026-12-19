@@ -7,6 +7,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
+    OpenBrowser,
     TogglePause,
     Reload,
     OpenLog,
@@ -39,12 +40,24 @@ impl ksni::Tray for LwTray {
     fn icon_name(&self) -> String {
         "preferences-desktop-wallpaper".into()
     }
+    /// Left click opens the wallpaper browser (pause/resume is in the menu and on middle click).
     fn activate(&mut self, _x: i32, _y: i32) {
+        self.send(Event::OpenBrowser);
+    }
+    fn secondary_activate(&mut self, _x: i32, _y: i32) {
         self.send(Event::TogglePause);
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::*;
         vec![
+            StandardItem {
+                label: "Open wallpaper browser".into(),
+                icon_name: "preferences-desktop-wallpaper".into(),
+                activate: Box::new(|t: &mut Self| t.send(Event::OpenBrowser)),
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
             StandardItem {
                 label: if self.paused { "Resume" } else { "Pause" }.into(),
                 activate: Box::new(|t: &mut Self| t.send(Event::TogglePause)),

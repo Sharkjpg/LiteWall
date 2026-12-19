@@ -64,15 +64,25 @@ Since v0.5.0 the daemon, the CLI and the `litewall-ui` browser also run on Linux
 * **Desktop**: on X11, one `_NET_WM_WINDOW_TYPE_DESKTOP` window per monitor (XRandR),
   click-through. On Wayland, a wlr-layer-shell background surface per output (sway,
   Hyprland, river, Wayfire, labwc, niri). GNOME on Wayland has no layer-shell and is not
-  supported; on KDE Plasma, Plasma's own desktop may cover it.
+  supported. On KDE Plasma, LiteWall installs a small Plasma wallpaper plugin ("LiteWall") and
+  switches Plasma's desktops to it: Plasma's desktop becomes see-through, so desktop widgets
+  and icons sit on top of the live wallpaper, and edit mode shows live previews. Monitors
+  without a LiteWall wallpaper (or LiteWall not running) show your previous Plasma wallpaper.
+  Plasma restarts once (a second) when the plugin is first installed or updated.
+  `litewall plasma off` restores Plasma's own wallpaper; `litewall plasma on` re-enables.
 * **Pausing**: X11 uses the EWMH stacking list (maximized, fullscreen and covering windows,
   current workspace only). Wayland uses wlr-foreign-toplevel, which only reports the
   focused maximized/fullscreen window. No session-lock pause and no cursor parallax on
   Wayland. Web wallpapers are not available on Linux.
-* **Browser**: `litewall-ui` is a GTK 4 window with the same controls as the Win32 one
-  (list with compatibility grades, preview, display, fit, scene FPS, pause, clear,
-  auto-close, idle timeout). Video previews come from the freedesktop thumbnail cache;
-  the web wallpaper checkbox is left out. `--no-default-features` builds without GTK.
+* **Browser**: `litewall-ui` is a GTK 4 window laid out like the Win32 one: the 5-wide
+  gallery with compatibility dots and playlist numbers, search and tag filters, the
+  playlist editor, preview, display, fit, scene FPS, pause, clear, close after applying,
+  idle timeout, dark mode (shares the Windows theme setting) and **Start at login** (the
+  XDG autostart entry). Typing anywhere searches. Video previews come from the Workshop
+  preview or the freedesktop thumbnail cache; the web wallpaper checkbox is left out.
+  `--no-default-features` builds without GTK.
+* **Playlists** work as on Windows (see below), also from the CLI:
+  `litewall playlist <display> <seconds> <wallpaper>... [--random]`, `litewall playlist <display> stop`.
 * **Control**: the CLI talks to the daemon over `$XDG_RUNTIME_DIR/litewall.sock`; tray
   icon via StatusNotifierItem. Settings in `~/.config/litewall`, log in
   `~/.local/state/litewall`, local presets in `~/.local/share/litewall/presets`, Wallpaper
@@ -122,6 +132,23 @@ that finishes on its own after the window closes, so a check is never repeated.
 Dark mode is on by default. The switch saves your choice next to the config file.
 Use Prev, Next, or the mouse wheel over the grid to browse 25 wallpapers (a 5 x 5 grid) at a time.
 
+### Search
+
+The box above the gallery searches titles and Wallpaper Engine's own tags; the lists next
+to it filter by **type** (Scene, Video, Web, Application, Preset), **age rating** (Everyone,
+Questionable, Mature), **resolution** (Wallpaper Engine's resolution tags such as
+"1920 x 1080", "Ultrawide 3440 x 1440", "Portrait 1080 x 1920" or "Dynamic resolution",
+plus **Fits my displays**), **genre tag** (Anime, Landscape, Sci-Fi, ..., Audio responsive)
+and **compatibility grade**, and sort by name, newest, resolution or grade. project.json
+doesn't record a resolution, so it is read from the scene's projection size or the video
+header and cached in `library-meta.json` next to the config.
+
+The search text takes words (all must match), `-word` to exclude, "quoted phrases" and
+`key:value` filters: `type:video`, `tag:anime`, `rating:everyone`, `res:4k` (also `1440p`,
+`ultrawide`, `portrait`, `dynamic`, `3440x1440`), `grade:green`, `id:<workshop id>`.
+`litewall search <query>` runs the same search from a terminal (`--facets` lists every
+tag with its count).
+
 ### Playlists
 
 Choose a display, select a tile and click **+ Add selected**. Add at least two different
@@ -161,7 +188,20 @@ litewall reload | start | stop
 litewall snapshot <monitor> out.png     # renders that monitor's wallpaper to a PNG
 litewall presets [--type scene|video]   # Wallpaper Engine presets found on this PC
 litewall occlusion                      # coverage diagnostics per monitor
+litewall wallpaper-dir [auto|<folder>]  # where wallpapers are read from (no arg = show)
+litewall detect                         # rescan all drives for Steam libraries
 ```
+
+**Wallpaper folder.** By default LiteWall auto-detects Wallpaper Engine's workshop folder
+(`steamapps/workshop/content/431960`) in every Steam library: the ones Steam lists
+(registry / default install + `libraryfolders.vdf`) plus any found by scanning each local
+drive (Windows) or mounted disk and the home folder (Linux) up to three folders deep, which
+also finds libraries on a dual-boot drive or from another Steam install. The scan takes a few
+seconds and is cached for a day in `steam-libraries.json` next to config.json. To use one
+folder instead, pick it in the browser's *Wallpaper folder* section (**Browse...**; the
+workshop folder, its Steam library or any folder of wallpaper projects all work) or run
+`litewall wallpaper-dir <folder>`; **Auto-detect** / `litewall wallpaper-dir auto` goes back to
+auto-detection and rescans. Stored as `wallpaper_dir` in config.json.
 
 `<monitor>` is `1..N` (left to right), `primary`, `all`, or `DISPLAYn`. `set` starts the
 daemon if needed. Config: `%APPDATA%\LiteWall\config.json`; log:

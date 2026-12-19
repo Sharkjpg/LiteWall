@@ -87,6 +87,8 @@ struct Surface {
     presents: u64,
     cap: u32,
     next_present: Option<Instant>,
+    /// Next playlist change on this monitor (`Some` while its playlist is active).
+    rotate_at: Option<Instant>,
 }
 
 struct Slot {
@@ -122,6 +124,10 @@ pub struct Daemon {
     ignore_occlusion: bool,
     ws_trimmed: bool,
     trim_after_load: Option<Instant>,
+    /// Next preview frame for Plasma's edit mode (`Some` while it is on).
+    edit_frames_at: Option<Instant>,
+    /// KDE Plasma integration (KWin script, wallpaper plugin markers); undone on drop.
+    _plasma: Option<crate::desktop::plasma::PlasmaIntegration>,
     occ_checks: u64,
     occ_time: Duration,
 }
@@ -157,10 +163,20 @@ impl Daemon {
         let listener = crate::ipc::bind().map_err(|e| format!("IPC socket: {e}"))?;
         let desktop = Desktop::connect()?;
         crate::info!("desktop: {}", desktop.describe());
+        // KDE Plasma (Wayland): draw behind Plasma's see-through desktop. Only the daemon
+        // owns this: other processes that connect to the desktop (the browser window, the
+        // compatibility checker) must not touch Plasma or the markers.
+        let plasma = (desktop.kind() == crate::desktop::Kind::Wayland)
+            .then(|| {
+                crate::desktop::plasma::PlasmaIntegration::start(Config::load().plasma_integration)
+            })
+            .flatten();
         let gfx = Gfx::with_native(desktop.native())?;
         crate::info!("GPU: {}", gfx.adapter_name);
         let mgr = DeviceManager::new(&gfx)?;
-        let cfg = Config::load();
+        let mut cfg = Config::load();
+        // A saved pause is not restored: a wallpaper engine that boots frozen looks broken.
+        cfg.paused = false;
 
         let mut fds = [-1i32; 2];
         if unsafe { pipe2(fds.as_mut_ptr(), O_NONBLOCK | O_CLOEXEC) } != 0 {
@@ -187,8 +203,9 @@ impl Daemon {
         .map_err(|e| format!("IPC server: {e}"))?;
 
         let now = Instant::now();
-        let user_paused = cfg.paused;
+        let user_paused = false;
         let mut d = Daemon {
+            _plasma: plasma,
             slots: HashMap::new(),
             surfaces: Vec::new(),
             mgr,
@@ -207,6 +224,7 @@ impl Daemon {
             ignore_occlusion: opts.ignore_occlusion,
             ws_trimmed: false,
             trim_after_load: None,
+            edit_frames_at: None,
             occ_checks: 0,
             occ_time: Duration::ZERO,
         };
@@ -252,6 +270,12 @@ impl Daemon {
                 if m.primary { " primary" } else { "" }
             );
             self.surfaces.push(Surface {
+                rotate_at: self
+                    .cfg
+                    .playlists
+                    .get(m.short_name())
+                    .filter(|p| p.active && p.valid())
+                    .map(|p| Instant::now() + Duration::from_secs(p.seconds)),
                 mon: m,
                 output: None,
                 retry_at: None,
@@ -343,6 +367,14 @@ impl Daemon {
         let used: Vec<String> = self.surfaces.iter().filter_map(|s| s.key.clone()).collect();
         self.slots.retain(|k, _| used.contains(k));
         self.update_play_states(Instant::now());
+        // KDE Plasma: tell LiteWall's Plasma wallpaper plugin which monitors to leave
+        // see-through (the others show Plasma's previous wallpaper).
+        let live: Vec<(String, bool)> = self
+            .surfaces
+            .iter()
+            .map(|s| (s.mon.short_name().to_string(), s.key.is_some()))
+            .collect();
+        crate::desktop::plasma::publish(&live);
     }
 
     /// Decide for each slot whether it should be decoding.
@@ -566,11 +598,125 @@ impl Daemon {
         self.gfx.readback_rgba(&tex)
     }
 
+    /// The last frame shown on every monitor LiteWall draws on, for Plasma's edit mode.
+    fn write_edit_frames(&mut self) {
+        let _ = self.gfx.make_current(None);
+        let frames: Vec<(String, u32, u32, Vec<u8>)> = self
+            .surfaces
+            .iter()
+            .filter(|s| s.key.is_some())
+            .filter_map(|s| {
+                let o = s.output.as_ref()?;
+                let (w, h, px) = self.gfx.readback_rgba(&o.frame.tex).ok()?;
+                Some((s.mon.short_name().to_string(), w, h, px))
+            })
+            .collect();
+        crate::desktop::plasma::write_frames(frames);
+    }
+
     fn snapshot(&mut self, i: usize, out: &str) -> Result<String, String> {
         let (w, h, px) = self.capture(i)?;
         image::save_buffer(out, &px, w, h, image::ExtendedColorType::Rgba8)
             .map_err(|e| format!("save {out}: {e}"))?;
         Ok(format!("wrote {out} ({w}x{h})"))
+    }
+
+    /// Start (`playlist`) or stop (`stop_playlist`) the playlist of the selected monitors.
+    fn playlist_command(&mut self, req: &Value) -> Result<String, String> {
+        let mons: Vec<Monitor> = self.surfaces.iter().map(|s| s.mon.clone()).collect();
+        let idx =
+            monitors::resolve_selector(&mons, req["monitor"].as_str().ok_or("Missing monitor")?)?;
+        let mut cfg = self.cfg.clone();
+        let mut delay = None;
+        if req["cmd"] == "playlist" {
+            let mut p: crate::config::Playlist =
+                serde_json::from_value(req["playlist"].clone()).map_err(|e| e.to_string())?;
+            if !p.valid() {
+                return Err(
+                    "Choose at least two different wallpapers and a valid interval.".into(),
+                );
+            }
+            p.active = true;
+            // Starting a playlist means "play": clear a global pause so it rotates.
+            cfg.paused = false;
+            let fit = req["fit"].as_str().unwrap_or("cover").parse::<Fit>()?;
+            self.ensure_slot(&p.items[0])?;
+            for &i in &idx {
+                let name = mons[i].short_name();
+                cfg.monitors.insert(
+                    name.into(),
+                    Assignment {
+                        path: p.items[0].clone(),
+                        fit,
+                    },
+                );
+                cfg.playlists.insert(name.into(), p.clone());
+            }
+            delay = Some(Duration::from_secs(p.seconds));
+        } else {
+            for &i in &idx {
+                if let Some(p) = cfg.playlists.get_mut(mons[i].short_name()) {
+                    p.active = false;
+                }
+            }
+        }
+        cfg.save()
+            .map_err(|e| format!("Saving playlist failed: {e}"))?;
+        self.cfg = cfg;
+        let now = Instant::now();
+        for &i in &idx {
+            self.surfaces[i].rotate_at = delay.map(|d| now + d);
+        }
+        if delay.is_some() {
+            self.user_paused = false;
+            self.tray.set_paused(false);
+            self.assign_all();
+        }
+        Ok("Playlist updated".into())
+    }
+
+    /// Move every monitor whose playlist is due to its next wallpaper. Covered monitors wait
+    /// until they can be seen again.
+    fn rotate(&mut self, now: Instant) {
+        let mut changed = false;
+        for i in 0..self.surfaces.len() {
+            if self.surfaces[i].covered.is_some()
+                || !self.surfaces[i].rotate_at.is_some_and(|t| t <= now)
+            {
+                continue;
+            }
+            let name = self.surfaces[i].mon.short_name().to_owned();
+            let Some(p) = self.cfg.playlists.get(&name).cloned() else {
+                self.surfaces[i].rotate_at = None;
+                continue;
+            };
+            self.surfaces[i].rotate_at = Some(now + Duration::from_secs(p.seconds));
+            let Some(current) = self.cfg.monitors.get(&name).map(|a| a.path.clone()) else {
+                continue;
+            };
+            let start = p.next_index(&current);
+            let n = p.items.len();
+            for offset in 0..n {
+                let path = p.items[(start + offset) % n].clone();
+                if path == current {
+                    continue;
+                }
+                match self.ensure_slot(&path) {
+                    Ok(_) => {
+                        if let Some(a) = self.cfg.monitors.get_mut(&name) {
+                            a.path = path;
+                        }
+                        changed = true;
+                        break;
+                    }
+                    Err(e) => crate::warn!("Playlist {name} skipped {path}: {e}"),
+                }
+            }
+        }
+        if changed {
+            // Like on Windows, no config write per change: the queue itself is saved.
+            self.assign_all();
+        }
     }
 
     fn status(&self) -> Value {
@@ -596,6 +742,7 @@ impl Daemon {
                     "window": s.output.is_some(),
                     "presents": s.presents,
                     "fps_cap": s.cap,
+                    "playlist_active": s.rotate_at.is_some(),
                     "error": s.error,
                 })
             })
@@ -682,6 +829,9 @@ impl Daemon {
                     if let Err(e) = self.ensure_slot(path) {
                         return fail(e);
                     }
+                    // Choosing a wallpaper means "play this": clear a global pause.
+                    self.user_paused = false;
+                    self.cfg.paused = false;
                     for i in &idx {
                         self.cfg.monitors.insert(
                             mons[*i].short_name().to_string(),
@@ -692,10 +842,18 @@ impl Daemon {
                         );
                     }
                 }
+                // Picking or clearing a wallpaper by hand ends that monitor's playlist.
+                for &i in &idx {
+                    self.surfaces[i].rotate_at = None;
+                    if let Some(p) = self.cfg.playlists.get_mut(mons[i].short_name()) {
+                        p.active = false;
+                    }
+                }
                 if let Err(e) = self.cfg.save() {
                     crate::warn!("saving config: {e}");
                 }
                 self.assign_all();
+                self.tray.set_paused(self.user_paused);
                 let names: Vec<&str> = idx.iter().map(|i| mons[*i].short_name()).collect();
                 let errs: Vec<String> = idx
                     .iter()
@@ -711,7 +869,26 @@ impl Daemon {
                     fail(errs.join("; "))
                 }
             }
+            "playlist" | "stop_playlist" => match self.playlist_command(&req) {
+                Ok(msg) => ok(msg),
+                Err(e) => fail(e),
+            },
             "web" => fail(crate::web::UNSUPPORTED),
+            "wallpaper_dir" => {
+                // `path`: the folder holding the wallpapers; null = auto-detect.
+                let dir = req
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| crate::we::steam::normalize_wallpaper_dir(std::path::Path::new(s)));
+                self.cfg.wallpaper_dir = dir;
+                if let Err(e) = self.cfg.save() {
+                    return fail(format!("save config: {e}"));
+                }
+                self.slots.clear();
+                self.rebuild_surfaces();
+                ok(crate::we::steam::describe_location(&self.cfg))
+            }
             "reload" => {
                 self.cfg = Config::load();
                 self.user_paused = self.cfg.paused;
@@ -775,6 +952,23 @@ impl Daemon {
                     self.handle_ipc(json!({"cmd": "reload"}));
                 }
                 Event::Quit => self.quit = true,
+                Event::OpenBrowser => {
+                    // litewall-ui sits next to the daemon; it is a single-instance GTK app, so
+                    // a second click just raises the open window.
+                    let exe = std::env::current_exe()
+                        .map(|p| p.with_file_name("litewall-ui"))
+                        .unwrap_or_else(|_| "litewall-ui".into());
+                    match std::process::Command::new(&exe)
+                        .stdin(std::process::Stdio::null())
+                        .spawn()
+                    {
+                        // Reap it when it exits so no zombie is left behind.
+                        Ok(mut child) => {
+                            std::thread::spawn(move || child.wait());
+                        }
+                        Err(e) => crate::warn!("cannot start {}: {e}", exe.display()),
+                    }
+                }
                 Event::OpenLog => {
                     let p = crate::config::log_path();
                     if let Err(e) = std::process::Command::new("xdg-open").arg(p).spawn() {
@@ -859,6 +1053,15 @@ impl Daemon {
     /// One iteration of work. Returns the next instant we must wake up at.
     fn step(&mut self) -> Instant {
         let now = Instant::now();
+        let rotating = !self.user_paused;
+        if rotating
+            && self
+                .surfaces
+                .iter()
+                .any(|s| s.covered.is_none() && s.rotate_at.is_some_and(|t| t <= now))
+        {
+            self.rotate(now);
+        }
         if self.rebuild_at.is_some_and(|t| now >= t) {
             self.rebuild_at = None;
             crate::info!("display layout changed: rebuilding windows");
@@ -999,7 +1202,31 @@ impl Daemon {
             );
         }
 
+        // Plasma edit mode paints the shrunken desktop over our surfaces: feed LiteWall's
+        // Plasma plugin a few preview frames a second meanwhile.
+        if crate::desktop::plasma::edit_mode() {
+            if self.edit_frames_at.is_none_or(|t| now >= t) {
+                self.write_edit_frames();
+                self.edit_frames_at = Some(now + Duration::from_millis(400));
+            }
+        } else if self.edit_frames_at.take().is_some() {
+            crate::desktop::plasma::clear_frames();
+        }
+
         let mut next = self.next_occ_poll;
+        if rotating {
+            for t in self
+                .surfaces
+                .iter()
+                .filter(|s| s.covered.is_none())
+                .filter_map(|s| s.rotate_at)
+            {
+                next = next.min(t);
+            }
+        }
+        if let Some(t) = self.edit_frames_at {
+            next = next.min(t);
+        }
         if let Some(t) = pending_present {
             next = next.min(t);
         }
