@@ -293,10 +293,10 @@ impl RenderNode {
             warnings.push(format!("particle material uses custom shader '{shader}': drawn with the generic particle shader (colours may differ)"));
         }
         let tex = tex_name.and_then(|n| {
+            let path = texture_path(&n);
             cache
-                .entry(n.clone())
+                .entry(path.clone())
                 .or_insert_with(|| {
-                    let path = texture_path(&n);
                     match vfs
                         .read(&path)
                         .ok_or_else(|| format!("missing {path}"))

@@ -61,6 +61,8 @@ type NamedRt = (ID3D11ShaderResourceView, ID3D11RenderTargetView, u32, u32);
 pub struct EffectStack {
     layers: HashMap<i64, LayerFx>,
     textures: HashMap<String, Option<Rc<GpuTex>>>,
+    /// The scene's path-keyed texture cache while effects are being built (empty after).
+    shared: super::render::TexCache,
     white: ID3D11ShaderResourceView,
     /// Ping-pong and named targets by (w, h, format, slot); stale shapes are evicted.
     pool: crate::vram::GenPool<
@@ -174,6 +176,7 @@ impl EffectStack {
         EffectStack {
             layers: HashMap::new(),
             textures: HashMap::new(),
+            shared: HashMap::new(),
             white,
             pool: crate::vram::GenPool::new(16),
             screen_copies: crate::vram::GenPool::new(16),
@@ -188,9 +191,11 @@ impl EffectStack {
         gfx: &Gfx,
         desc: &SceneDesc,
         vfs: &Vfs,
+        cache: &mut super::render::TexCache,
         warnings: &mut Vec<String>,
     ) -> EffectStack {
         let mut st = Self::empty(gfx);
+        st.shared = std::mem::take(cache);
         st.user_props = desc.user_props.clone();
         if std::env::var_os("LITEWALL_NO_EFFECTS").is_some() {
             return st;
@@ -236,6 +241,7 @@ impl EffectStack {
                 st.layers.insert(l.id, fx);
             }
         }
+        *cache = std::mem::take(&mut st.shared);
         st
     }
 
@@ -244,6 +250,10 @@ impl EffectStack {
             return t.clone();
         }
         let path = texture_path(name);
+        if let Some(Some(t)) = self.shared.get(&path) {
+            self.textures.insert(name.to_string(), Some(t.clone()));
+            return Some(t.clone());
+        }
         let r = vfs
             .read(&path)
             .ok_or_else(|| format!("missing {path}"))
@@ -257,6 +267,9 @@ impl EffectStack {
             }
         };
         self.textures.insert(name.to_string(), t.clone());
+        if t.is_some() {
+            self.shared.insert(path, t.clone());
+        }
         t
     }
 

@@ -7,6 +7,7 @@ use super::vfs::Vfs;
 use crate::content::{Clock, Content, DrawTarget};
 use crate::gfx::{fit, Blend, Gfx, Pixel, QuadCB};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D::D3D_SRV_DIMENSION_TEXTURE2D;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -90,6 +91,9 @@ fn video_texture(
         SceneVideo { player, rtv, w, h },
     ))
 }
+
+/// Uploaded scene textures by VFS path (`texture_path`), shared within one scene.
+pub type TexCache = HashMap<String, Option<Rc<GpuTex>>>;
 
 pub struct SpriteUv {
     pub image: usize,
@@ -467,7 +471,7 @@ pub struct SceneContent {
     pub title: String,
     pub desc: SceneDesc,
     vfs: Vfs,
-    textures: HashMap<String, Option<GpuTex>>,
+    textures: HashMap<String, Option<Rc<GpuTex>>>,
     white: ID3D11ShaderResourceView,
     clock: Clock,
     playing: bool,
@@ -505,7 +509,9 @@ impl SceneContent {
         fps: u32,
     ) -> Result<SceneContent, String> {
         let (_, white) = gfx.texture_rgba(1, 1, &[255, 255, 255, 255], false)?;
-        let mut textures: HashMap<String, Option<GpuTex>> = HashMap::new();
+        let mut textures: HashMap<String, Option<Rc<GpuTex>>> = HashMap::new();
+        // One upload per texture file, shared by image layers, effects and particles.
+        let mut cache: TexCache = HashMap::new();
         let mut warnings: Vec<String> = desc.skipped.clone();
         let mut videos = Vec::new();
         let mut drawn = 0;
@@ -526,17 +532,25 @@ impl SceneContent {
                 continue;
             }
             let path = texture_path(name);
-            let r = vfs
-                .read(&path)
-                .ok_or_else(|| format!("missing {path}"))
-                .and_then(|b| tex::parse(&b))
-                .and_then(|t| match (t.is_mp4, mgr) {
-                    (true, Some(mgr)) => video_texture(gfx, mgr, &t).map(|(gt, v)| {
-                        videos.push(v);
-                        gt
+            let r = match cache.get(&path) {
+                Some(Some(t)) => Ok(t.clone()),
+                _ => vfs
+                    .read(&path)
+                    .ok_or_else(|| format!("missing {path}"))
+                    .and_then(|b| tex::parse(&b))
+                    .and_then(|t| match (t.is_mp4, mgr) {
+                        // Each video texture is its own player: never shared.
+                        (true, Some(mgr)) => video_texture(gfx, mgr, &t).map(|(gt, v)| {
+                            videos.push(v);
+                            Rc::new(gt)
+                        }),
+                        _ => upload_tex(gfx, &t).map(|gt| {
+                            let gt = Rc::new(gt);
+                            cache.insert(path.clone(), Some(gt.clone()));
+                            gt
+                        }),
                     }),
-                    _ => upload_tex(gfx, &t),
-                });
+            };
             match r {
                 Ok(t) => {
                     drawn += 1;
@@ -556,7 +570,6 @@ impl SceneContent {
         }
         // Particle systems.
         let mut particles = Vec::new();
-        let mut tex_cache = HashMap::new();
         for (_, l) in desc.drawable() {
             if l.kind != LayerKind::Particle {
                 continue;
@@ -575,7 +588,7 @@ impl SceneContent {
                         gfx,
                         &vfs,
                         &d,
-                        &mut tex_cache,
+                        &mut cache,
                         &mut warnings,
                         &desc.user_props,
                     );
@@ -627,7 +640,9 @@ impl SceneContent {
                     .join("; ")
             ));
         }
-        let effects = super::effects::EffectStack::build(gfx, &desc, &vfs, &mut warnings);
+        let effects =
+            super::effects::EffectStack::build(gfx, &desc, &vfs, &mut cache, &mut warnings);
+        drop(cache);
         for name in &effects.audio {
             warnings.push(format!(
                 "audio-reactive shader {name} renders as if silent (no audio input)"
