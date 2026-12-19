@@ -65,8 +65,11 @@ type NamedRt = (ID3D11ShaderResourceView, ID3D11RenderTargetView, u32, u32);
 pub struct EffectStack {
     layers: HashMap<i64, LayerFx>,
     textures: HashMap<String, Option<Rc<GpuTex>>>,
+    /// The scene's path-keyed texture cache while effects are being built (empty after).
+    shared: super::render::TexCache,
     white: ID3D11ShaderResourceView,
-    pool: HashMap<
+    /// Ping-pong and named targets by (w, h, format, slot); stale shapes are evicted.
+    pool: crate::vram::GenPool<
         (u32, u32, i32, usize),
         (
             ID3D11Texture2D,
@@ -74,7 +77,9 @@ pub struct EffectStack {
             ID3D11ShaderResourceView,
         ),
     >,
-    screen_copy: Option<(ID3D11RenderTargetView, ID3D11ShaderResourceView, u32, u32)>,
+    /// Copies of the target drawn so far, by (w, h, format): one per monitor size.
+    screen_copies:
+        crate::vram::GenPool<(u32, u32, i32), (ID3D11RenderTargetView, ID3D11ShaderResourceView)>,
     active: usize,
     pub skipped: Vec<String>,
     /// Shaders that read the audio spectrum; they render as if silent.
@@ -129,9 +134,42 @@ pub fn is_custom_layer_shader(shader: &str) -> bool {
 }
 
 impl EffectStack {
+    pub fn gpu_usage(
+        &self,
+        l: &mut crate::vram::Ledger,
+        seen: &mut std::collections::HashSet<usize>,
+    ) {
+        for (key, (tex, ..)) in self.pool.iter() {
+            l.add(
+                if key.2 == DXGI_FORMAT_R16G16B16A16_FLOAT as i32 {
+                    "effect render targets (RGBA16F)"
+                } else {
+                    "effect render targets (RGBA8)"
+                },
+                crate::gfx::tex2d_bytes(tex),
+            );
+        }
+        for (_, (rt, _)) in self.screen_copies.iter() {
+            l.add("effect screen copy", crate::gfx::tex2d_bytes(&rt.tex));
+        }
+        for t in self.textures.values().flatten() {
+            for srv in &t.srvs {
+                super::render::ledger_srv(l, seen, "effect textures", srv);
+            }
+        }
+    }
+
     pub fn trim(&mut self) {
         self.pool.clear();
-        self.screen_copy = None;
+        self.screen_copies.clear();
+    }
+
+    /// Call once per scene draw: targets not used in the last few draws are released.
+    /// Several draws per tick are normal (one per monitor, some capped lower), hence a
+    /// margin of 16 draws; only shapes no longer requested ever reach it.
+    pub fn next_frame(&mut self) {
+        self.pool.next_generation();
+        self.screen_copies.next_generation();
     }
 
     fn empty(gfx: &Gfx) -> EffectStack {
@@ -142,9 +180,10 @@ impl EffectStack {
         EffectStack {
             layers: HashMap::new(),
             textures: HashMap::new(),
+            shared: HashMap::new(),
             white,
-            pool: HashMap::new(),
-            screen_copy: None,
+            pool: crate::vram::GenPool::new(16),
+            screen_copies: crate::vram::GenPool::new(16),
             active: 0,
             skipped: vec![],
             audio: vec![],
@@ -156,9 +195,11 @@ impl EffectStack {
         gfx: &Gfx,
         desc: &SceneDesc,
         vfs: &Vfs,
+        cache: &mut super::render::TexCache,
         warnings: &mut Vec<String>,
     ) -> EffectStack {
         let mut st = Self::empty(gfx);
+        st.shared = std::mem::take(cache);
         st.user_props = desc.user_props.clone();
         if std::env::var_os("LITEWALL_NO_EFFECTS").is_some() {
             return st;
@@ -204,6 +245,7 @@ impl EffectStack {
                 st.layers.insert(l.id, fx);
             }
         }
+        *cache = std::mem::take(&mut st.shared);
         st
     }
 
@@ -212,6 +254,10 @@ impl EffectStack {
             return t.clone();
         }
         let path = texture_path(name);
+        if let Some(Some(t)) = self.shared.get(&path) {
+            self.textures.insert(name.to_string(), Some(t.clone()));
+            return Some(t.clone());
+        }
         let r = vfs
             .read(&path)
             .ok_or_else(|| format!("missing {path}"))
@@ -225,6 +271,9 @@ impl EffectStack {
             }
         };
         self.textures.insert(name.to_string(), t.clone());
+        if t.is_some() {
+            self.shared.insert(path, t.clone());
+        }
         t
     }
 
@@ -566,27 +615,23 @@ impl EffectStack {
         fmt: DXGI_FORMAT,
         slot: usize,
     ) -> Option<(ID3D11RenderTargetView, ID3D11ShaderResourceView)> {
-        let key = (w, h, fmt as i32, slot);
-        if !self.pool.contains_key(&key) {
-            let r = gfx.render_texture(w, h, fmt).ok()?;
-            self.pool.insert(key, r);
-        }
-        let r = &self.pool[&key];
+        let r = self
+            .pool
+            .get_or_try_insert((w, h, fmt as i32, slot), || gfx.render_texture(w, h, fmt))
+            .ok()?;
         Some((r.1.clone(), r.2.clone()))
     }
 
     /// Copy the current target (what is already drawn) so passes can sample the background.
     pub fn copy_screen(&mut self, gfx: &Gfx, t: &DrawTarget) -> Option<ID3D11ShaderResourceView> {
         let (w, h) = (t.rtv.width(), t.rtv.height());
-        let need = match &self.screen_copy {
-            Some((_, _, cw, ch)) => *cw != w || *ch != h,
-            None => true,
-        };
-        if need {
-            let (_, rtv, srv) = gfx.render_texture(w, h, t.rtv.tex.format).ok()?;
-            self.screen_copy = Some((rtv, srv, w, h));
-        }
-        let (dst, srv, ..) = self.screen_copy.as_ref()?;
+        let fmt = t.rtv.tex.format;
+        let (dst, srv) = self
+            .screen_copies
+            .get_or_try_insert((w, h, fmt as i32), || {
+                gfx.render_texture(w, h, fmt).map(|(_, rtv, srv)| (rtv, srv))
+            })
+            .ok()?;
         gfx.copy_rt(dst, t.rtv);
         gfx.bind_target(t.rtv, t.w, t.h);
         Some(srv.clone())
@@ -623,8 +668,8 @@ impl EffectStack {
         let sx = (m.m[0].hypot(m.m[3]) * t.w as f32 / 2.0 * w).abs();
         let sy = (m.m[1].hypot(m.m[4]) * t.h as f32 / 2.0 * h).abs();
         let (rw, rh) = (
-            (sx.round() as u32).clamp(1, 4096),
-            (sy.round() as u32).clamp(1, 4096),
+            crate::vram::snap_extent((sx.round() as u32).clamp(1, 4096)),
+            crate::vram::snap_extent((sy.round() as u32).clamp(1, 4096)),
         );
         let Some((a_rtv, a_srv)) = self.rt(gfx, rw, rh, DXGI_FORMAT_R8G8B8A8_UNORM, 0) else {
             return;

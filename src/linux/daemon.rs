@@ -139,6 +139,51 @@ fn mem_info() -> (u64, u64, u64) {
     (field("VmRSS:"), field("RssAnon:"), field("VmHWM:"))
 }
 
+/// GPU memory this process's DRM clients hold, from `/proc/self/fdinfo` (amdgpu, i915/xe,
+/// nouveau... report `drm-total-<region>`): (vram, gtt) bytes. The kernel's equivalent of
+/// DXGI's per-process dedicated / shared usage. None if no fd reports it.
+fn drm_memory() -> Option<(u64, u64)> {
+    let mut seen = std::collections::HashSet::new();
+    let (mut vram, mut gtt, mut any) = (0u64, 0u64, false);
+    for e in std::fs::read_dir("/proc/self/fdinfo").ok()?.flatten() {
+        let Ok(s) = std::fs::read_to_string(e.path()) else {
+            continue;
+        };
+        let mut id = None;
+        let (mut v, mut g) = (None, None);
+        for l in s.lines() {
+            let Some((k, val)) = l.split_once(':') else {
+                continue;
+            };
+            let bytes = || {
+                let mut it = val.split_whitespace();
+                let n: u64 = it.next()?.parse().ok()?;
+                Some(match it.next() {
+                    Some("KiB") => n << 10,
+                    Some("MiB") => n << 20,
+                    Some("GiB") => n << 30,
+                    _ => n,
+                })
+            };
+            match k.trim() {
+                "drm-client-id" => id = Some(val.trim().to_string()),
+                "drm-total-vram" | "drm-memory-vram" => v = bytes(),
+                "drm-total-gtt" | "drm-memory-gtt" => g = bytes(),
+                _ => {}
+            }
+        }
+        // Several fds can share one client (dup'd fds); count each client once.
+        if let Some(id) = id {
+            if (v.is_some() || g.is_some()) && seen.insert(id) {
+                any = true;
+                vram += v.unwrap_or(0);
+                gtt += g.unwrap_or(0);
+            }
+        }
+    }
+    any.then_some((vram, gtt))
+}
+
 fn trim_heap() {
     unsafe {
         malloc_trim(0);
@@ -300,6 +345,29 @@ impl Daemon {
     }
 
     fn assign_all(&mut self) {
+        // Release wallpapers no surface will show *before* loading new ones, so a switch
+        // never holds the old and the new content on the GPU at the same time. Outputs keep
+        // their last frame meanwhile.
+        let wanted: Vec<String> = self
+            .surfaces
+            .iter()
+            .filter_map(|s| {
+                self.cfg
+                    .monitors
+                    .get(s.mon.short_name())
+                    .map(|a| loader::canonical_key(&a.path))
+            })
+            .collect();
+        if self.slots.keys().any(|k| !wanted.contains(k)) {
+            let _ = self.gfx.make_current(None);
+            self.slots.retain(|k, _| wanted.contains(k));
+            for s in &mut self.surfaces {
+                if s.key.as_ref().is_some_and(|k| !self.slots.contains_key(k)) {
+                    s.key = None;
+                }
+            }
+            self.gfx.trim();
+        }
         for i in 0..self.surfaces.len() {
             let a = self
                 .cfg
@@ -573,6 +641,43 @@ impl Daemon {
         Ok(format!("wrote {out} ({w}x{h})"))
     }
 
+    /// Tracked GPU allocations by category vs. what the kernel charges this process.
+    fn vram(&self) -> Value {
+        use crate::vram::{mb, Ledger};
+        let mut l = Ledger::default();
+        for s in &self.surfaces {
+            if let Some(o) = &s.output {
+                l.add("output frames", crate::gfx::tex2d_bytes(&o.frame.tex));
+            }
+        }
+        let mut per_slot = serde_json::Map::new();
+        for (key, slot) in &self.slots {
+            let mut sl = Ledger::default();
+            slot.content.gpu_usage(&mut sl);
+            for (k, (n, b)) in &sl.items {
+                let e = l.items.entry(k).or_default();
+                e.0 += n;
+                e.1 += b;
+            }
+            per_slot.insert(
+                key.clone(),
+                json!({"tracked_mb": mb(sl.total()), "playing": slot.playing, "trimmed": slot.trimmed, "categories": sl.to_json()}),
+            );
+        }
+        let tracked = l.total();
+        let vm = drm_memory();
+        json!({
+            "ok": true,
+            "dedicated_mb": vm.map(|v| mb(v.0)),
+            "shared_mb": vm.map(|v| mb(v.1)),
+            "tracked_mb": mb(tracked),
+            "untracked_mb": vm.map(|v| mb(v.0.saturating_sub(tracked))),
+            "note": "dedicated/shared = drm-total-vram/gtt of this process; untracked includes window-surface buffers, mpv's decoder surfaces and driver allocations",
+            "categories": l.to_json(),
+            "slots": per_slot,
+        })
+    }
+
     fn status(&self) -> Value {
         let (rss, private, peak) = mem_info();
         let mons: Vec<Value> = self
@@ -612,6 +717,8 @@ impl Daemon {
             "working_set_mb": rss as f64 / 1048576.0,
             "private_mb": private as f64 / 1048576.0,
             "peak_working_set_mb": peak as f64 / 1048576.0,
+            "dedicated_vram_mb": drm_memory().map(|v| crate::vram::mb(v.0)),
+            "shared_vram_mb": drm_memory().map(|v| crate::vram::mb(v.1)),
             "web": Value::Null,
             "decoders_active": self.slots.values().filter(|s| !s.trimmed).count(),
             "occlusion_checks": self.occ_checks,
@@ -626,6 +733,7 @@ impl Daemon {
         match cmd {
             "ping" => ok("pong"),
             "status" | "list" => self.status(),
+            "vram" => self.vram(),
             "scene_fps" => {
                 let Some(rate @ 0..=240) = req["fps_cap"].as_u64() else {
                     return fail("expected scene fps_cap from 0 to 240");

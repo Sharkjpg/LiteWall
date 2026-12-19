@@ -78,6 +78,7 @@ pub struct TexObj {
     pub w: u32,
     pub h: u32,
     pub format: Format,
+    pub levels: u32,
 }
 
 impl Drop for TexObj {
@@ -89,6 +90,22 @@ impl Drop for TexObj {
 pub type Tex = Rc<TexObj>;
 /// Shader resource view = the texture itself in GL.
 pub type Srv = Tex;
+
+/// Bytes of a texture as `crate::vram` counts them (GL internal format mapped to DXGI).
+pub fn tex2d_bytes(t: &TexObj) -> u64 {
+    let dxgi = match t.format {
+        glow::RGBA16F => 10,
+        glow::RG16F => 34,
+        glow::RG8 => 49,
+        glow::R16F => 54,
+        glow::R8 => 61,
+        glow::COMPRESSED_RGB_S3TC_DXT1_EXT | glow::COMPRESSED_RGBA_S3TC_DXT1_EXT => 71,
+        glow::COMPRESSED_RGBA_S3TC_DXT3_EXT => 74,
+        glow::COMPRESSED_RGBA_S3TC_DXT5_EXT => 77,
+        _ => 28,
+    };
+    crate::vram::tex_bytes(dxgi, t.w, t.h, t.levels, 1)
+}
 
 /// A framebuffer with one colour texture (render target view).
 pub struct RtObj {
@@ -678,6 +695,25 @@ impl Gfx {
         Ok((t.clone(), t))
     }
 
+    /// Replace mip 0 of a single-level RGBA8 texture (streamed animation frames).
+    pub fn update_rgba(&self, t: &TexObj, rgba: &[u8]) {
+        unsafe {
+            let gl = &self.gl;
+            gl.bind_texture(glow::TEXTURE_2D, Some(t.id));
+            gl.tex_sub_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                0,
+                0,
+                t.w as i32,
+                t.h as i32,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(rgba)),
+            );
+        }
+    }
+
     /// Upload a texture with an explicit mip chain. `levels[i]` = (w, h, data); `format` is
     /// RGBA8, R8 or one of the S3TC (BC1-3) compressed formats.
     pub fn texture_levels(&self, format: Format, levels: &[(u32, u32, &[u8])]) -> Result<Srv> {
@@ -865,6 +901,7 @@ impl GlHandle {
                 w,
                 h,
                 format,
+                levels,
             }))
         }
     }

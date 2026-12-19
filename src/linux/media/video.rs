@@ -406,6 +406,14 @@ impl VideoPlayer {
 }
 
 impl Content for VideoPlayer {
+    fn gpu_usage(&self, l: &mut crate::vram::Ledger) {
+        // mpv's decoder surfaces and its own intermediate textures are not visible here;
+        // they show up as untracked memory.
+        if let Some((rt, ..)) = &self.target {
+            l.add("video render target", crate::gfx::tex2d_bytes(&rt.tex));
+        }
+    }
+
     fn describe(&self) -> String {
         let (w, h) = self.target.as_ref().map_or((0, 0), |t| (t.1, t.2));
         format!(
