@@ -889,6 +889,7 @@ impl Content for SceneContent {
     }
 
     fn draw(&mut self, gfx: &Gfx, t: &DrawTarget) {
+        self.effects.next_frame();
         // Timeline keyframe animations (origin/scale/angles/alpha).
         if self.has_anims {
             for l in &mut self.desc.layers {

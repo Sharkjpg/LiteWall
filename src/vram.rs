@@ -78,6 +78,76 @@ impl Ledger {
     }
 }
 
+/// A cache of GPU resources keyed by shape, where each entry remembers the draw generation
+/// that last used it. Entries a scene stopped asking for (e.g. sizes an animated layer has
+/// scaled past) are evicted after `keep` generations instead of living until the next pause.
+pub struct GenPool<K, V> {
+    entries: std::collections::HashMap<K, (V, u64)>,
+    generation: u64,
+    keep: u64,
+}
+
+impl<K: std::hash::Hash + Eq + Clone, V> GenPool<K, V> {
+    pub fn new(keep: u64) -> Self {
+        GenPool {
+            entries: Default::default(),
+            generation: 0,
+            keep,
+        }
+    }
+
+    /// Start a new draw; evict entries unused for more than `keep` generations.
+    pub fn next_generation(&mut self) {
+        self.generation += 1;
+        let (g, keep) = (self.generation, self.keep);
+        self.entries.retain(|_, (_, last)| g - *last <= keep);
+    }
+
+    /// Get the entry for `key`, creating it with `make` if missing; marks it used.
+    pub fn get_or_try_insert<E>(
+        &mut self,
+        key: K,
+        make: impl FnOnce() -> Result<V, E>,
+    ) -> Result<&V, E> {
+        let g = self.generation;
+        if !self.entries.contains_key(&key) {
+            let v = make()?;
+            self.entries.insert(key.clone(), (v, g));
+        }
+        let e = self.entries.get_mut(&key).unwrap();
+        e.1 = g;
+        Ok(&e.0)
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|(k, (v, _))| (k, v))
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Offscreen effect extents snap up to 8-pixel steps above 64 px, so a layer whose
+/// on-screen footprint animates reuses the same targets for several frames instead of
+/// allocating a new pair every frame. At most 7 px larger than the footprint (<1% at the
+/// sizes where it applies); the result is resampled onto the layer quad either way.
+pub fn snap_extent(v: u32) -> u32 {
+    if v <= 64 {
+        v.max(1)
+    } else {
+        v.div_ceil(8) * 8
+    }
+}
+
 pub fn mb(b: u64) -> f64 {
     b as f64 / 1048576.0
 }
@@ -101,6 +171,44 @@ mod tests {
         assert_eq!(tex_bytes(71, 4, 4, 3, 1), 24);
         // NV12 1440p decoder array of 12 slices.
         assert_eq!(tex_bytes(103, 2560, 1440, 1, 12), 2560 * 1440 * 3 / 2 * 12);
+    }
+
+    #[test]
+    fn gen_pool_evicts_only_stale_entries() {
+        let mut p: GenPool<u32, &str> = GenPool::new(2);
+        let mut made = 0;
+        for frame in 0..10u32 {
+            p.next_generation();
+            // A steady target used every frame and an animated one that changes size.
+            p.get_or_try_insert::<()>(0, || {
+                made += 1;
+                Ok("steady")
+            })
+            .unwrap();
+            p.get_or_try_insert::<()>(100 + frame, || Ok("animated"))
+                .unwrap();
+        }
+        assert_eq!(made, 1, "steady entry must be reused");
+        // steady + the animated sizes of the last `keep`+1 generations.
+        assert_eq!(p.len(), 1 + 3);
+        // Reusing an existing key after a quiet stretch (no generations) keeps it.
+        p.get_or_try_insert::<()>(0, || panic!("steady entry was evicted"))
+            .unwrap();
+        p.clear();
+        assert!(p.is_empty());
+    }
+
+    #[test]
+    fn snapped_extents_cover_and_stay_close() {
+        assert_eq!(snap_extent(0), 1);
+        assert_eq!(snap_extent(64), 64);
+        assert_eq!(snap_extent(65), 72);
+        assert_eq!(snap_extent(1000), 1000);
+        assert_eq!(snap_extent(1001), 1008);
+        for v in 1..5000 {
+            let s = snap_extent(v);
+            assert!(s >= v && s - v < 8);
+        }
     }
 
     #[test]
