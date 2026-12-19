@@ -607,6 +607,9 @@ impl Gfx {
     }
 
     /// Create an RGBA8 texture (with a full mip chain when `mips`) from tightly packed pixels.
+    /// The mip chain is box-filtered on the CPU and the texture is IMMUTABLE: no
+    /// render-target binding or GENERATE_MIPS flag, which made drivers keep extra backing
+    /// memory and a writable layout for what is read-only data.
     pub fn texture_rgba(
         &self,
         w: u32,
@@ -614,56 +617,48 @@ impl Gfx {
         rgba: &[u8],
         mips: bool,
     ) -> Result<(ID3D11Texture2D, ID3D11ShaderResourceView)> {
-        let levels = if mips {
-            32 - (w.max(h)).leading_zeros()
-        } else {
-            1
-        };
+        let mut chain: Vec<(u32, u32, Vec<u8>)> = Vec::new();
+        if mips {
+            let (mut cw, mut ch) = (w, h);
+            while cw > 1 || ch > 1 {
+                let next = crate::vram::half_rgba(cw, ch, chain.last().map_or(rgba, |l| &l.2));
+                (cw, ch) = (next.0, next.1);
+                chain.push(next);
+            }
+        }
+        let mut init = vec![D3D11_SUBRESOURCE_DATA {
+            pSysMem: rgba.as_ptr() as *const _,
+            SysMemPitch: w * 4,
+            SysMemSlicePitch: 0,
+        }];
+        init.extend(chain.iter().map(|(cw, _, d)| D3D11_SUBRESOURCE_DATA {
+            pSysMem: d.as_ptr() as *const _,
+            SysMemPitch: cw * 4,
+            SysMemSlicePitch: 0,
+        }));
         let desc = D3D11_TEXTURE2D_DESC {
             Width: w,
             Height: h,
-            MipLevels: levels,
+            MipLevels: init.len() as u32,
             ArraySize: 1,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: 1,
                 Quality: 0,
             },
-            Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0
-                | if mips { D3D11_BIND_RENDER_TARGET.0 } else { 0 }) as u32,
+            Usage: D3D11_USAGE_IMMUTABLE,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
             CPUAccessFlags: 0,
-            MiscFlags: if mips {
-                D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32
-            } else {
-                0
-            },
+            MiscFlags: 0,
         };
         let mut tex = None;
         unsafe {
-            if mips {
-                self.device
-                    .CreateTexture2D(&desc, None, Some(&mut tex))
-                    .map_err(werr("CreateTexture2D"))?;
-                let t = tex.as_ref().unwrap();
-                self.ctx
-                    .UpdateSubresource(t, 0, None, rgba.as_ptr() as *const _, w * 4, 0);
-            } else {
-                let init = D3D11_SUBRESOURCE_DATA {
-                    pSysMem: rgba.as_ptr() as *const _,
-                    SysMemPitch: w * 4,
-                    SysMemSlicePitch: 0,
-                };
-                self.device
-                    .CreateTexture2D(&desc, Some(&init), Some(&mut tex))
-                    .map_err(werr("CreateTexture2D"))?;
-            }
+            self.device
+                .CreateTexture2D(&desc, Some(init.as_ptr()), Some(&mut tex))
+                .map_err(werr("CreateTexture2D"))?;
         }
         let tex = tex.unwrap();
         let srv = self.srv(&tex, DXGI_FORMAT_R8G8B8A8_UNORM)?;
-        if mips {
-            unsafe { self.ctx.GenerateMips(&srv) };
-        }
         Ok((tex, srv))
     }
 

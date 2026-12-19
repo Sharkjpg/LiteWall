@@ -148,6 +148,27 @@ pub fn snap_extent(v: u32) -> u32 {
     }
 }
 
+/// Next mip level of a tightly packed RGBA8 image: 2x2 box filter (edge texels repeat for
+/// odd sizes), the same filter `GenerateMips` applies, done on the CPU so the texture can be
+/// uploaded IMMUTABLE without a render-target binding.
+pub fn half_rgba(w: u32, h: u32, src: &[u8]) -> (u32, u32, Vec<u8>) {
+    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let mut out = vec![0u8; (nw * nh * 4) as usize];
+    let px =
+        |x: u32, y: u32, c: usize| src[((y.min(h - 1) * w + x.min(w - 1)) * 4) as usize + c] as u32;
+    for y in 0..nh {
+        for x in 0..nw {
+            let (sx, sy) = (x * 2, y * 2);
+            for c in 0..4 {
+                let sum =
+                    px(sx, sy, c) + px(sx + 1, sy, c) + px(sx, sy + 1, c) + px(sx + 1, sy + 1, c);
+                out[((y * nw + x) * 4) as usize + c] = ((sum + 2) / 4) as u8;
+            }
+        }
+    }
+    (nw, nh, out)
+}
+
 pub fn mb(b: u64) -> f64 {
     b as f64 / 1048576.0
 }
@@ -209,6 +230,27 @@ mod tests {
             let s = snap_extent(v);
             assert!(s >= v && s - v < 8);
         }
+    }
+
+    #[test]
+    fn half_rgba_box_filters_and_handles_odd_sizes() {
+        // 2x2 → 1x1 average (rounded).
+        let src = [
+            0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 255,
+        ];
+        assert_eq!(half_rgba(2, 2, &src), (1, 1, vec![128, 128, 128, 128]));
+        // 3x1 → 1x1: only the first two texels contribute; no out-of-bounds read.
+        let src = [10, 0, 0, 0, 30, 0, 0, 0, 200, 0, 0, 0];
+        assert_eq!(half_rgba(3, 1, &src).2[0], 20);
+        // 1x1 stays 1x1.
+        assert_eq!(half_rgba(1, 1, &[1, 2, 3, 4]), (1, 1, vec![1, 2, 3, 4]));
+        // A full chain of a 5x3 image ends at 1x1.
+        let (mut w, mut h, mut d) = (5, 3, vec![7u8; 5 * 3 * 4]);
+        while w > 1 || h > 1 {
+            (w, h, d) = half_rgba(w, h, &d);
+            assert!(d.iter().all(|&v| v == 7));
+        }
+        assert_eq!((w, h), (1, 1));
     }
 
     #[test]
