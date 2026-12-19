@@ -57,20 +57,27 @@ struct LayerFx {
 }
 
 type NamedRt = (ID3D11ShaderResourceView, ID3D11RenderTargetView, u32, u32);
+type RtPool = crate::vram::GenPool<
+    (u32, u32, i32, usize),
+    (
+        ID3D11Texture2D,
+        ID3D11RenderTargetView,
+        ID3D11ShaderResourceView,
+    ),
+>;
+type ScreenCopies =
+    crate::vram::GenPool<(u32, u32, i32), (ID3D11Texture2D, ID3D11ShaderResourceView)>;
 
 pub struct EffectStack {
     layers: HashMap<i64, LayerFx>,
     textures: HashMap<String, Option<Rc<GpuTex>>>,
+    /// The scene's path-keyed texture cache while effects are being built (empty after).
+    shared: super::render::TexCache,
     white: ID3D11ShaderResourceView,
-    pool: HashMap<
-        (u32, u32, i32, usize),
-        (
-            ID3D11Texture2D,
-            ID3D11RenderTargetView,
-            ID3D11ShaderResourceView,
-        ),
-    >,
-    screen_copy: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, u32, u32)>,
+    /// Ping-pong and named targets by (w, h, format, slot); stale shapes are evicted.
+    pool: RtPool,
+    /// Copies of the target drawn so far, by (w, h, format): one per monitor size.
+    screen_copies: ScreenCopies,
     active: usize,
     pub skipped: Vec<String>,
     /// Shaders that read the audio spectrum; they render as if silent.
@@ -125,9 +132,42 @@ pub fn is_custom_layer_shader(shader: &str) -> bool {
 }
 
 impl EffectStack {
+    pub fn gpu_usage(
+        &self,
+        l: &mut crate::vram::Ledger,
+        seen: &mut std::collections::HashSet<usize>,
+    ) {
+        for (key, (tex, ..)) in self.pool.iter() {
+            l.add(
+                if key.2 == DXGI_FORMAT_R16G16B16A16_FLOAT.0 {
+                    "effect render targets (RGBA16F)"
+                } else {
+                    "effect render targets (RGBA8)"
+                },
+                crate::gfx::tex2d_bytes(tex),
+            );
+        }
+        for (_, (t, _)) in self.screen_copies.iter() {
+            l.add("effect screen copy", crate::gfx::tex2d_bytes(t));
+        }
+        for t in self.textures.values().flatten() {
+            for srv in &t.srvs {
+                super::render::ledger_srv(l, seen, "effect textures", srv);
+            }
+        }
+    }
+
     pub fn trim(&mut self) {
         self.pool.clear();
-        self.screen_copy = None;
+        self.screen_copies.clear();
+    }
+
+    /// Call once per scene draw: targets not used in the last few draws are released.
+    /// Several draws per tick are normal (one per monitor, some capped lower), hence a
+    /// margin of 16 draws; only shapes no longer requested ever reach it.
+    pub fn next_frame(&mut self) {
+        self.pool.next_generation();
+        self.screen_copies.next_generation();
     }
 
     fn empty(gfx: &Gfx) -> EffectStack {
@@ -138,9 +178,10 @@ impl EffectStack {
         EffectStack {
             layers: HashMap::new(),
             textures: HashMap::new(),
+            shared: HashMap::new(),
             white,
-            pool: HashMap::new(),
-            screen_copy: None,
+            pool: crate::vram::GenPool::new(16),
+            screen_copies: crate::vram::GenPool::new(16),
             active: 0,
             skipped: vec![],
             audio: vec![],
@@ -152,9 +193,11 @@ impl EffectStack {
         gfx: &Gfx,
         desc: &SceneDesc,
         vfs: &Vfs,
+        cache: &mut super::render::TexCache,
         warnings: &mut Vec<String>,
     ) -> EffectStack {
         let mut st = Self::empty(gfx);
+        st.shared = std::mem::take(cache);
         st.user_props = desc.user_props.clone();
         if std::env::var_os("LITEWALL_NO_EFFECTS").is_some() {
             return st;
@@ -200,6 +243,7 @@ impl EffectStack {
                 st.layers.insert(l.id, fx);
             }
         }
+        *cache = std::mem::take(&mut st.shared);
         st
     }
 
@@ -208,6 +252,10 @@ impl EffectStack {
             return t.clone();
         }
         let path = texture_path(name);
+        if let Some(Some(t)) = self.shared.get(&path) {
+            self.textures.insert(name.to_string(), Some(t.clone()));
+            return Some(t.clone());
+        }
         let r = vfs
             .read(&path)
             .ok_or_else(|| format!("missing {path}"))
@@ -221,6 +269,9 @@ impl EffectStack {
             }
         };
         self.textures.insert(name.to_string(), t.clone());
+        if t.is_some() {
+            self.shared.insert(path, t.clone());
+        }
         t
     }
 
@@ -562,12 +613,10 @@ impl EffectStack {
         fmt: DXGI_FORMAT,
         slot: usize,
     ) -> Option<(ID3D11RenderTargetView, ID3D11ShaderResourceView)> {
-        let key = (w, h, fmt.0, slot);
-        if !self.pool.contains_key(&key) {
-            let r = gfx.render_texture(w, h, fmt).ok()?;
-            self.pool.insert(key, r);
-        }
-        let r = &self.pool[&key];
+        let r = self
+            .pool
+            .get_or_try_insert((w, h, fmt.0, slot), || gfx.render_texture(w, h, fmt))
+            .ok()?;
         Some((r.1.clone(), r.2.clone()))
     }
 
@@ -578,33 +627,31 @@ impl EffectStack {
             let src: ID3D11Texture2D = res.cast().ok()?;
             let mut d = D3D11_TEXTURE2D_DESC::default();
             src.GetDesc(&mut d);
-            let need = match &self.screen_copy {
-                Some((_, _, w, h)) => *w != d.Width || *h != d.Height,
-                None => true,
-            };
-            if need {
-                let desc = D3D11_TEXTURE2D_DESC {
-                    MipLevels: 1,
-                    ArraySize: 1,
-                    Usage: D3D11_USAGE_DEFAULT,
-                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                    CPUAccessFlags: 0,
-                    MiscFlags: 0,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    ..d
-                };
-                let mut tex = None;
-                gfx.device
-                    .CreateTexture2D(&desc, None, Some(&mut tex))
-                    .ok()?;
-                let tex = tex?;
-                let srv = gfx.srv(&tex, d.Format).ok()?;
-                self.screen_copy = Some((tex, srv, d.Width, d.Height));
-            }
-            let (dst, srv, ..) = self.screen_copy.as_ref()?;
+            let (dst, srv) = self
+                .screen_copies
+                .get_or_try_insert((d.Width, d.Height, d.Format.0), || {
+                    let desc = D3D11_TEXTURE2D_DESC {
+                        MipLevels: 1,
+                        ArraySize: 1,
+                        Usage: D3D11_USAGE_DEFAULT,
+                        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                        CPUAccessFlags: 0,
+                        MiscFlags: 0,
+                        SampleDesc: DXGI_SAMPLE_DESC {
+                            Count: 1,
+                            Quality: 0,
+                        },
+                        ..d
+                    };
+                    let mut tex = None;
+                    gfx.device
+                        .CreateTexture2D(&desc, None, Some(&mut tex))
+                        .map_err(|e| e.to_string())?;
+                    let tex = tex.ok_or("no texture")?;
+                    let srv = gfx.srv(&tex, d.Format)?;
+                    Ok::<_, String>((tex, srv))
+                })
+                .ok()?;
             gfx.ctx.CopyResource(dst, &src);
             Some(srv.clone())
         }
@@ -641,8 +688,8 @@ impl EffectStack {
         let sx = (m.m[0].hypot(m.m[3]) * t.w as f32 / 2.0 * w).abs();
         let sy = (m.m[1].hypot(m.m[4]) * t.h as f32 / 2.0 * h).abs();
         let (rw, rh) = (
-            (sx.round() as u32).clamp(1, 4096),
-            (sy.round() as u32).clamp(1, 4096),
+            crate::vram::snap_extent((sx.round() as u32).clamp(1, 4096)),
+            crate::vram::snap_extent((sy.round() as u32).clamp(1, 4096)),
         );
         let Some((a_rtv, a_srv)) = self.rt(gfx, rw, rh, DXGI_FORMAT_R8G8B8A8_UNORM, 0) else {
             return;

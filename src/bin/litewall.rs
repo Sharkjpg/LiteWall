@@ -14,6 +14,7 @@ USAGE:
   litewall pause | resume | toggle
   litewall list                    monitors and their wallpapers
   litewall status [--json]         daemon state, memory, per-monitor playback
+  litewall vram                    dedicated/shared GPU memory and what LiteWall allocations hold it
   litewall reload                  re-read config and rebuild surfaces
   litewall start | stop            start / stop the background daemon
   litewall snapshot <monitor> <out.png>
@@ -32,6 +33,7 @@ USAGE:
   litewall pause | resume | toggle
   litewall list                    monitors and their wallpapers
   litewall status [--json]         daemon state, memory, per-monitor playback
+  litewall vram                    dedicated/shared GPU memory and what LiteWall allocations hold it
   litewall reload                  re-read config and rebuild surfaces
   litewall start | stop            start / stop the background daemon
   litewall snapshot <monitor> <out.png>
@@ -254,6 +256,11 @@ fn run(args: &[String]) -> Result<i32, String> {
                 json!({"cmd": "snapshot", "monitor": pos[1], "out": abs(pos[2])}),
                 false,
             )?))
+        }
+        "vram" => {
+            let v = send(json!({"cmd": "vram"}), false)?;
+            println!("{}", serde_json::to_string_pretty(&v).unwrap());
+            Ok(0)
         }
         "occlusion" => {
             let v = send(json!({"cmd": "occlusion"}), false)?;

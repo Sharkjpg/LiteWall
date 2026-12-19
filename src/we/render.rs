@@ -7,6 +7,7 @@ use super::vfs::Vfs;
 use crate::content::{Clock, Content, DrawTarget};
 use crate::gfx::{fit, Blend, Gfx, Pixel, QuadCB};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D::D3D_SRV_DIMENSION_TEXTURE2D;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -90,6 +91,9 @@ fn video_texture(
         SceneVideo { player, rtv, w, h },
     ))
 }
+
+/// Uploaded scene textures by VFS path (`texture_path`), shared within one scene.
+pub type TexCache = HashMap<String, Option<Rc<GpuTex>>>;
 
 pub struct SpriteUv {
     pub image: usize,
@@ -375,6 +379,22 @@ pub fn upload_tex(gfx: &Gfx, t: &tex::Tex) -> Result<GpuTex, String> {
     })
 }
 
+/// Add the texture behind `srv` to the ledger once, however many layers, effects or
+/// particle systems reference it.
+pub fn ledger_srv(
+    l: &mut crate::vram::Ledger,
+    seen: &mut std::collections::HashSet<usize>,
+    category: &'static str,
+    srv: &ID3D11ShaderResourceView,
+) {
+    use windows::core::Interface;
+    if let Ok(r) = unsafe { srv.GetResource() } {
+        if seen.insert(r.as_raw() as usize) {
+            l.add(category, crate::gfx::srv_bytes(srv));
+        }
+    }
+}
+
 pub fn texture_path(name: &str) -> String {
     let n = name.trim_start_matches('/');
     if n.ends_with(".tex") {
@@ -451,7 +471,7 @@ pub struct SceneContent {
     pub title: String,
     pub desc: SceneDesc,
     vfs: Vfs,
-    textures: HashMap<String, Option<GpuTex>>,
+    textures: HashMap<String, Option<Rc<GpuTex>>>,
     white: ID3D11ShaderResourceView,
     clock: Clock,
     playing: bool,
@@ -489,7 +509,9 @@ impl SceneContent {
         fps: u32,
     ) -> Result<SceneContent, String> {
         let (_, white) = gfx.texture_rgba(1, 1, &[255, 255, 255, 255], false)?;
-        let mut textures: HashMap<String, Option<GpuTex>> = HashMap::new();
+        let mut textures: HashMap<String, Option<Rc<GpuTex>>> = HashMap::new();
+        // One upload per texture file, shared by image layers, effects and particles.
+        let mut cache: TexCache = HashMap::new();
         let mut warnings: Vec<String> = desc.skipped.clone();
         let mut videos = Vec::new();
         let mut drawn = 0;
@@ -510,17 +532,25 @@ impl SceneContent {
                 continue;
             }
             let path = texture_path(name);
-            let r = vfs
-                .read(&path)
-                .ok_or_else(|| format!("missing {path}"))
-                .and_then(|b| tex::parse(&b))
-                .and_then(|t| match (t.is_mp4, mgr) {
-                    (true, Some(mgr)) => video_texture(gfx, mgr, &t).map(|(gt, v)| {
-                        videos.push(v);
-                        gt
+            let r = match cache.get(&path) {
+                Some(Some(t)) => Ok(t.clone()),
+                _ => vfs
+                    .read(&path)
+                    .ok_or_else(|| format!("missing {path}"))
+                    .and_then(|b| tex::parse(&b))
+                    .and_then(|t| match (t.is_mp4, mgr) {
+                        // Each video texture is its own player: never shared.
+                        (true, Some(mgr)) => video_texture(gfx, mgr, &t).map(|(gt, v)| {
+                            videos.push(v);
+                            Rc::new(gt)
+                        }),
+                        _ => upload_tex(gfx, &t).map(|gt| {
+                            let gt = Rc::new(gt);
+                            cache.insert(path.clone(), Some(gt.clone()));
+                            gt
+                        }),
                     }),
-                    _ => upload_tex(gfx, &t),
-                });
+            };
             match r {
                 Ok(t) => {
                     drawn += 1;
@@ -540,7 +570,6 @@ impl SceneContent {
         }
         // Particle systems.
         let mut particles = Vec::new();
-        let mut tex_cache = HashMap::new();
         for (_, l) in desc.drawable() {
             if l.kind != LayerKind::Particle {
                 continue;
@@ -559,7 +588,7 @@ impl SceneContent {
                         gfx,
                         &vfs,
                         &d,
-                        &mut tex_cache,
+                        &mut cache,
                         &mut warnings,
                         &desc.user_props,
                     );
@@ -611,7 +640,9 @@ impl SceneContent {
                     .join("; ")
             ));
         }
-        let effects = super::effects::EffectStack::build(gfx, &desc, &vfs, &mut warnings);
+        let effects =
+            super::effects::EffectStack::build(gfx, &desc, &vfs, &mut cache, &mut warnings);
+        drop(cache);
         for name in &effects.audio {
             warnings.push(format!(
                 "audio-reactive shader {name} renders as if silent (no audio input)"
@@ -745,6 +776,27 @@ impl SceneContent {
 }
 
 impl Content for SceneContent {
+    fn gpu_usage(&self, l: &mut crate::vram::Ledger) {
+        let mut seen = std::collections::HashSet::new();
+        for t in self.textures.values().flatten() {
+            for srv in &t.srvs {
+                ledger_srv(l, &mut seen, "scene textures", srv);
+            }
+        }
+        self.effects.gpu_usage(l, &mut seen);
+        for p in &self.particles {
+            p.node.gpu_usage(l, &mut seen);
+        }
+        for v in &self.videos {
+            if let Ok(r) = unsafe { v.rtv.GetResource() } {
+                if let Ok(t) = windows::core::Interface::cast::<ID3D11Texture2D>(&r) {
+                    l.add("scene video targets", crate::gfx::tex2d_bytes(&t));
+                }
+            }
+            v.player.gpu_usage(l);
+        }
+    }
+
     fn issues(&self) -> Vec<String> {
         self.warnings.clone()
     }
@@ -852,6 +904,7 @@ impl Content for SceneContent {
     }
 
     fn draw(&mut self, gfx: &Gfx, t: &DrawTarget) {
+        self.effects.next_frame();
         // Timeline keyframe animations (origin/scale/angles/alpha).
         if self.has_anims {
             for l in &mut self.desc.layers {

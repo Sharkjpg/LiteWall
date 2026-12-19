@@ -461,6 +461,30 @@ impl Daemon {
         self.assign_selected(None);
     }
     fn assign_selected(&mut self, indices: Option<&[usize]>) {
+        // Release wallpapers no surface will show *before* loading new ones, so a switch
+        // never holds the old and the new content on the GPU at the same time.
+        let wanted: Vec<String> = (0..self.surfaces.len())
+            .filter_map(|i| {
+                if indices.is_some_and(|v| !v.contains(&i)) {
+                    self.surfaces[i].key.clone()
+                } else {
+                    self.cfg
+                        .monitors
+                        .get(self.surfaces[i].mon.short_name())
+                        .map(|a| loader::canonical_key(&a.path))
+                }
+            })
+            .collect();
+        let before = self.slots.len();
+        self.slots.retain(|k, _| wanted.contains(k));
+        if self.slots.len() != before {
+            for s in &mut self.surfaces {
+                if s.key.as_ref().is_some_and(|k| !self.slots.contains_key(k)) {
+                    s.key = None;
+                }
+            }
+            self.gfx.trim();
+        }
         for i in 0..self.surfaces.len() {
             if indices.is_some_and(|v| !v.contains(&i)) {
                 continue;
@@ -837,6 +861,49 @@ impl Daemon {
         Ok(format!("wrote {out} ({w}x{h})"))
     }
 
+    /// Tracked GPU allocations by category vs. what DXGI charges this process.
+    fn vram(&self) -> Value {
+        use crate::vram::{mb, Ledger};
+        let mut l = Ledger::default();
+        for s in &self.surfaces {
+            if let Some((sc, _)) = &s.output {
+                if let Ok(d) = unsafe { sc.GetDesc1() } {
+                    l.add(
+                        "swapchain buffers",
+                        crate::vram::tex_bytes(d.Format.0 as u32, d.Width, d.Height, 1, 1)
+                            * d.BufferCount as u64,
+                    );
+                }
+            }
+        }
+        let mut per_slot = serde_json::Map::new();
+        for (key, slot) in &self.slots {
+            let mut sl = Ledger::default();
+            slot.content.gpu_usage(&mut sl);
+            for (k, (n, b)) in &sl.items {
+                let e = l.items.entry(k).or_default();
+                e.0 += n;
+                e.1 += b;
+            }
+            per_slot.insert(
+                key.clone(),
+                json!({"tracked_mb": mb(sl.total()), "playing": slot.playing, "trimmed": slot.trimmed, "categories": sl.to_json()}),
+            );
+        }
+        let tracked = l.total();
+        let vm = self.gfx.video_memory();
+        json!({
+            "ok": true,
+            "dedicated_mb": vm.as_ref().map(|v| mb(v.local)),
+            "dedicated_budget_mb": vm.as_ref().map(|v| mb(v.local_budget)),
+            "shared_mb": vm.as_ref().map(|v| mb(v.non_local)),
+            "tracked_mb": mb(tracked),
+            "untracked_mb": vm.as_ref().map(|v| mb(v.local.saturating_sub(tracked))),
+            "categories": l.to_json(),
+            "slots": per_slot,
+        })
+    }
+
     fn status(&self) -> Value {
         let (ws, private, peak) = mem_info();
         let mons: Vec<Value> = self
@@ -875,6 +942,8 @@ impl Daemon {
             "working_set_mb": ws as f64 / 1048576.0,
             "private_mb": private as f64 / 1048576.0,
             "peak_working_set_mb": peak as f64 / 1048576.0,
+            "dedicated_vram_mb": self.gfx.video_memory().map(|v| crate::vram::mb(v.local)),
+            "shared_vram_mb": self.gfx.video_memory().map(|v| crate::vram::mb(v.non_local)),
             "web": if self.slots.values().any(|s| s.content.web_ref()) {
                 let m = crate::web::child_memory();
                 json!({
@@ -996,6 +1065,7 @@ impl Daemon {
                 Err(e) => fail(e),
             },
             "status" | "list" => self.status(),
+            "vram" => self.vram(),
             "scene_fps" => {
                 let Some(rate @ 0..=240) = req["fps_cap"].as_u64() else {
                     return fail("expected scene fps_cap from 0 to 240");
