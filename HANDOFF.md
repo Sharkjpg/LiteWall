@@ -1,5 +1,83 @@
 # LiteWall — HANDOFF
 
+## VRAM floor pass — branch `audit/vram-floor` (2026-12-19, code + static analysis; NOT yet measured)
+**Branch choice:** the brief named `audit/parity-efficiency` (238c385), but `main` (2fdff0d, v0.5.4) already
+contains all of it plus the merged `audit/vram-decode` work (direct NV12 sampling, paused-device retirement,
+15 MiB paused floor), WebView2 and the UI. Fixing the stale audit branch would duplicate/conflict, so this
+branch is cut from `origin/main` (nothing reverted). Done in a Linux cloud session **without the RX 9070 XT**:
+every change is `cargo check`/`clippy`-clean for `x86_64-pc-windows-msvc`, shared logic is unit-tested on Linux
+(87 pass), but nothing was run on Windows/a GPU. The benchmark table below is the open item.
+
+**Where 1.6 GB can come from.** Every recorded run of the four audit workloads on this machine is far below it:
+video 172, paused 15, Hyper Beast scene 193, three-monitor multi 249 MiB dedicated (main HANDOFF, release, three
+runs). So the ~1.6 GB reading is either (a) a workload outside those four, or (b) the adapter-wide number
+(Task Manager → Performance → GPU "Dedicated GPU memory" counts DWM, browsers, Wallpaper Engine, games), not the
+LiteWall process (Details tab "Dedicated GPU memory" column, or `litewall vram`). Code paths that reach it:
+1. **Animated GIF/WebP: up to 768 MiB of resident frames per wallpaper** (`media/image.rs` `ANIM_VRAM_BUDGET`).
+   Every frame was its own RGBA8 texture: 1920×1080 = 7.9 MiB/frame, so a ~97-frame 1080p GIF sits at 768 MiB;
+   two such slots (two displays with different GIFs) or old + new during a switch = **~1.5 GiB**.
+2. **Unbounded effect render-target pool** (`we/effects.rs`): ping-pong + named FBOs were keyed by the exact
+   on-screen footprint and only released on a pause trim. A layer whose footprint changes (timeline scale
+   keyframes, animated parent) allocated a new set every frame: 2560×1440 RGBA8 pair = 28.1 MiB, more with
+   RGBA16F FBOs (8 B/px). Grows for as long as the scene plays unoccluded. (Hyper Beast's stable 193 MiB means it
+   is not affected; scale-animated scenes are.)
+3. **Switch high-water mark** (`daemon.rs assign_selected`): new slots loaded before old ones were dropped.
+4. Smaller: per-user duplicate texture uploads (image layers / effects / particles had separate caches); a single
+   screen-copy texture reallocated whenever one scene alternates between differently sized monitors;
+   decoded textures created RENDER_TARGET + GENERATE_MIPS.
+
+Already minimal (checked, unchanged): one shared `ID3D11Device`; swapchains BGRA8, 2 buffers, FLIP_DISCARD, no
+depth/MSAA anywhere; RGBA16F only where a WE effect's FBO asks for it (dropping it changes bloom/HDR output);
+one decoder per distinct video, NV12 sampled directly; paused teardown + `IDXGIDevice3::Trim`; WebView2 opt-in,
+processes gone when unused (tests/web_live.py).
+
+**Commits (one fix each):**
+| Commit | Change | Expected delta (computed, unmeasured) |
+|---|---|---|
+| 792ec9d | `litewall vram`: DXGI local/non-local usage + tracked allocations by category and per slot; `status` gains `dedicated_vram_mb`/`shared_vram_mb` | attribution only |
+| 7b0db2f | Effect targets evicted after 16 unused scene draws; extents snap up to 8 px (>64 px); screen copies per monitor size | unbounded → bounded (≈ live sizes + ≤16 draws of stale shapes) |
+| eb1fa0d | GIF/WebP > 32 MiB of frames: LZ4-compressed frames in RAM (lossless), one texture refilled on frame change; reject > 512 MiB compressed | 1080p 97-frame GIF 768 → 7.9 MiB VRAM; RAM + compressed frames (GIF content typically 5–20× smaller) |
+| 3e3e530 | Drop unused slots (and trim) before loading replacements | switch peak old+new → max(old,new) |
+| d4179d4 | One `Rc<GpuTex>` per .tex path shared by image layers, effects, particles | duplicates only |
+| 8cf325a | Decoded textures: CPU 2×2 box mips, IMMUTABLE, SRV-only (no RT/GENERATE_MIPS) | driver metadata only; same texel bytes |
+| 6a8ca93 | `bench/vram_cycle.ps1`: N-cycle switch leak test + pause→resume→pause trace (parse-checked only) | — |
+| de15301 | type aliases (clippy) | — |
+
+**Before vs after (fill in on the RX 9070 XT):** "Before" = main HANDOFF "VRAM branch Phase 4" release three-run means, except paused dedicated 15.4 MiB from the later buffered-resume runs (Phase 4 said 114.9 before parking). Shared VRAM was never recorded. "After" not measured.
+| Workload | Dedicated MiB | Shared MiB | WS MiB | CPU % | 3D GPU % |
+|---|---:|---:|---:|---:|---:|
+| 1440p60 H.264 video | 172.4 → ? | — → ? | 16.4 → ? | 0.12 → ? | 0.92 → ? |
+| Paused / occluded | 15.4 → ? | — → ? | 4.2 → ? | 0.005 → ? | 0.00 → ? |
+| Hyper Beast 4K scene | 193.4 → ? | — → ? | 8.5 → ? | 0.11 → ? | 7.98 → ? |
+| Three-monitor layout | 249.4 → ? | — → ? | 16.7 → ? | 0.21 → ? | 0.87 → ? |
+| Animated 1080p GIF, ~90 frames | ≈ 700 (computed) → ≈ 8 (computed) | | | | |
+None of the four audit workloads uses an animated GIF or a scale-animated effect layer, so expect them to be
+about unchanged; the wins are in the paths above. **To finish:**
+```
+cargo build --release --locked && cargo test --release --locked -- --include-ignored
+target\release\litewall.exe shaders ; target\release\litewall.exe smoke --all --settle 2 --out target\check\vram-floor
+powershell -NoProfile -File bench\audit.ps1 vramfloor 12          (compare with main's three-run means)
+target\release\litewall.exe vram                                  (with your real ~1.6 GB setup: which category/slot?)
+powershell -NoProfile -File bench\vram_cycle.ps1 -Monitor 2 -Specs 'bench\media\h264_1440p60.mp4','workshop:2683675669',<a GIF> -Cycles 10
+python tests\video_live.py final release ; powershell -File tests\occlusion_live.ps1 ; tests\stagger_live.ps1
+```
+Visual checks still owed: GIF playback timing/colours after streaming (pixels are byte-identical by
+construction), scenes with heavy effects for any softening from 8 px snapping (≤7 px oversize, resampled onto
+the layer quad as before), mip-level shimmer on minified images (CPU box vs driver GenerateMips).
+
+**Residual floor (from the measured numbers above):** ~15 MiB with the device alive and nothing playing
+(D3D11 device + driver heaps: `examples/residency` "device 15.39"). Playing adds swapchains (2 × w×h×4 per
+display: 1080p 15.8, 1440p 28.1, 1080×1920 15.8 MiB = 59.8 MiB for all three) plus content: H.264 1440p decoder
+array (12 × NV12 = 63 MiB, MF-owned) or scene textures + effect targets. Further cuts trade quality/latency:
+BufferCount 1 isn't allowed with flip model; a texture cap below native (e.g. 2048) softens 4K scenes on the
+1440p/portrait panels (cover on 1080×1920 shows a 3840 scene at 0.89×); BC7 re-encoding of embedded PNG/JPEG
+scene textures is lossy and costs load time; RGBA16F→RGBA8 changes bloom. Not implemented, not needed for the
+evidence so far.
+
+**Open:** all measurements above; `litewall vram` "untracked" includes driver allocation padding, shader
+caches and MF internals, so it does not reach zero; Linux backend not touched (same unbounded pool pattern in
+`src/linux/we/effects.rs`, not changed per scope).
+
 ## v0.5.4 — stuck red grades, release workflow (2026-12-16)
 `compat::check` saves a red "crashed" marker before each probe. Both browsers counted it as a
 final grade, so the last wallpaper checked could stay red with Apply disabled. Now
