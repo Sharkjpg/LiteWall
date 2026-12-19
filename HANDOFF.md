@@ -1,6 +1,60 @@
 # LiteWall — HANDOFF
 
-## VRAM floor pass — branch `audit/vram-floor` (2026-12-19, code + static analysis; NOT yet measured)
+## v0.5.5 — VRAM floor pass merged, ported to Linux, Linux desktop work merged (2026-12-19)
+Merged `audit/vram-floor` (485999b), then ported its fixes to the GL backend (7e6c46b), merged the
+uncommitted Linux desktop work that the installed Linux build had been running from the `startup`
+worktree (fa5a8e4/63dc481: Plasma integration, search, playlists, library scan), and fixed a GIF
+freeze (2c16ffb). **Measured on Linux only** (CachyOS, RX 9070 XT, Mesa 26.3, three monitors
+DP-1 1080p144 / DP-2 1440p210 / HDMI-A-1 1080x1920); the Windows build compiles (CI) but was not
+run, so the Windows "After" column in the table below is still open.
+
+**Linux port.** `src/linux/we/effects.rs` used the same unbounded target pool: now `GenPool` +
+`snap_extent` like Windows, screen copies per monitor size. `src/linux/media/image.rs` regenerated
+from the Windows copy (LZ4 frames, one texture refilled with `glTexSubImage2D`). `assign_all` drops
+unused slots before loading. Scene textures shared by path. `litewall vram` / `status`
+`dedicated_vram_mb`/`shared_vram_mb` read the daemon's `drm-total-vram`/`drm-total-gtt` from
+`/proc/self/fdinfo` (per DRM client, deduplicated); untracked = EGL window buffers, mpv's VA-API
+surfaces, Mesa internals.
+
+**GIF freeze fix (both platforms).** `ImageContent::next_deadline` used the frame last shown; when
+the loop wrapped between `update` and `next_deadline`, the last frame's end was taken from the
+*next* loop, so animations froze for a full loop (reproduced with resident and streamed GIFs:
+1–4 distinct snapshots out of 10). Now the frame due at the current time decides. After: 10/10
+distinct snapshots, streamed frames pixel-identical (max diff 0) to the decoded GIF.
+
+**Linux before/after** (process dedicated = drm-total-vram, MiB; old = installed startup build,
+new = this release; same daemon config, measured by a scratch `bench.py`, 4 s means after settling):
+| Workload | Dedicated MiB | Shared (GTT) MiB |
+|---|---:|---:|
+| Three monitors playing (B-side II, Luminiscent flow 2, 2000² H.264) | 519.6 → 519.4 | 24.0 → 24.0 |
+| Paused | 466.2 → 466.2 | 20.0 → 20.0 |
+| DP-1 = 1080p 90-frame GIF (+ other two) | **1221.4 → 470.1** | 85.0 → 31.9 |
+| DP-1 = Hyper Beast 4K (+ other two), right after the GIF | **1313.3 → 562.0** | 71.7 → 71.7 |
+| 10-cycle switch on DP-2 (video → Hyper Beast → GIF): peak | **1305.0 → 630.2** | |
+| … settled per spec, min–max over 10 cycles | video 409–1161 → 403–412; Hyper Beast 531–532 → 530–533; GIF 1164–1292 → 403–405 | |
+| … growth cycle 2 → 10 | −4.7/−0.8/−0.8 → −4.6/0.0/0.0 (PASS both) | |
+
+`litewall vram`, normal wallpapers playing: dedicated 518.8, shared 85.0, tracked 242.1, untracked
+276.6 MiB. Biggest: scene textures 127.5 (2), effect RGBA8 targets 43.9 (4), output frames 29.9
+(3), video render target 15.3, effect screen copy 14.1, effect textures 11.2 (6).
+
+**What the ~1.6 GB was (Linux evidence).** Not the four steady workloads (≈520 MiB). The old build
+reached 1.2–1.3 GB as soon as one large animated GIF/WebP was on a monitor (≈712 MiB of resident
+frames, path 1 below) and stayed there after switching away (old+new loaded during the switch,
+path 3; video settled at up to 1161 MiB in the old build's cycles). Two such GIFs or a GIF during
+a switch reaches 1.6 GB+. Both are gone in v0.5.5.
+
+**Checks (Linux):** `cargo build --release --locked` OK; `cargo test --release --locked` 99 pass
+(4 ignored need `D:\Steam Library` paths); clippy all targets: no new warnings on Linux or
+`x86_64-pc-windows-msvc` (2 fewer in `src/we/effects.rs`; pre-existing deny
+`not_unsafe_ptr_arg_deref` in `src/linux/gfx/mod.rs` unchanged); `litewall shaders` 46/48 (same as
+the old build: nitro, shimmer fail on Mesa); `smoke --all --settle 2`: 213 tested, 194 OK, 19
+refusals (8 web off, 9 `.mdl`, 1 MPEG-2 without hw decoder, 1 text-only), 0 panics; pause/resume
+on all three monitors (presents stop/continue); Hyper Beast renders (19 layers, 17 effects).
+Not run: the `.ps1` benches, `tests/occlusion_live.ps1`, `tests/video_live.py` (Windows-only).
+Open: paused Linux daemon still holds ≈466 MiB (Windows drops to 15 MiB; no paused teardown on GL).
+
+## VRAM floor pass — branch `audit/vram-floor` (2026-12-19, code + static analysis; Windows not yet measured — Linux numbers in v0.5.5 above)
 **Branch choice:** the brief named `audit/parity-efficiency` (238c385), but `main` (2fdff0d, v0.5.4) already
 contains all of it plus the merged `audit/vram-decode` work (direct NV12 sampling, paused-device retirement,
 15 MiB paused floor), WebView2 and the UI. Fixing the stale audit branch would duplicate/conflict, so this
@@ -43,7 +97,7 @@ processes gone when unused (tests/web_live.py).
 | 6a8ca93 | `bench/vram_cycle.ps1`: N-cycle switch leak test + pause→resume→pause trace (parse-checked only) | — |
 | de15301 | type aliases (clippy) | — |
 
-**Before vs after (fill in on the RX 9070 XT):** "Before" = main HANDOFF "VRAM branch Phase 4" release three-run means, except paused dedicated 15.4 MiB from the later buffered-resume runs (Phase 4 said 114.9 before parking). Shared VRAM was never recorded. "After" not measured.
+**Before vs after, Windows (fill in on the RX 9070 XT; v0.5.5 was measured on Linux only, see above):** "Before" = main HANDOFF "VRAM branch Phase 4" release three-run means, except paused dedicated 15.4 MiB from the later buffered-resume runs (Phase 4 said 114.9 before parking). Shared VRAM was never recorded. "After" not measured.
 | Workload | Dedicated MiB | Shared MiB | WS MiB | CPU % | 3D GPU % |
 |---|---:|---:|---:|---:|---:|
 | 1440p60 H.264 video | 172.4 → ? | — → ? | 16.4 → ? | 0.12 → ? | 0.92 → ? |
