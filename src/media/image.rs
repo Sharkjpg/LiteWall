@@ -302,10 +302,18 @@ impl Content for ImageContent {
         if !self.animated() || !self.playing {
             return None;
         }
-        let el = self.clock.elapsed(Instant::now());
+        let now = Instant::now();
+        let el = self.clock.elapsed(now);
+        // Due now if the loop has moved past the frame on screen; otherwise when the frame
+        // that should be showing ends. (Using `self.current` alone pointed a wrapped loop's
+        // last frame at the end of the *next* loop, freezing the animation for a full loop.)
+        let i = self.frame_at(el);
+        if i != self.current {
+            return Some(now);
+        }
         let loops = el.as_nanos() / self.total.as_nanos().max(1);
         let base = Duration::from_nanos((loops * self.total.as_nanos()) as u64);
-        Some(self.clock.instant_at(base + self.ends[self.current]))
+        Some(self.clock.instant_at(base + self.ends[i]))
     }
 
     fn draw(&mut self, gfx: &Gfx, t: &DrawTarget) {
