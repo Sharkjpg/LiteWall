@@ -51,6 +51,7 @@ const FRES: i32 = 153;
 const FTAG: i32 = 154;
 const FGRADE: i32 = 155;
 const FSORT: i32 = 156;
+const VERSION: i32 = 157;
 const SEARCH_H: i32 = 40;
 /// Search box typing settles for this long before the gallery refilters.
 const SEARCH_TIMER: usize = 2;
@@ -117,7 +118,7 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             let id = GetDlgCtrlID(child);
             let left = matches!(
                 id,
-                LIST | STATS | TITLE | INFO | PLAY | CLEAR | 120 | 121 | SUMMARY
+                LIST | STATS | TITLE | VERSION | INFO | PLAY | CLEAR | 120 | 121 | SUMMARY
             );
             let bg = if left { paper() } else { panel() };
             SetBkColor(dc, bg);
@@ -310,7 +311,17 @@ impl Window {
         let (gw, gh) = (WIDTH * GRID as i32, ROW as i32 * GRID as i32);
         let (end, rx, by) = (15 + gw, PANEL_X + 24, 65 + SEARCH_H + gh);
         control(TITLE, "STATIC", "LiteWall", 20, 15, 120, 40, 0)?;
-        control(120, "STATIC", "Library", 150, 23, 94, 28, 0)?;
+        control(
+            VERSION,
+            "STATIC",
+            concat!("v", env!("CARGO_PKG_VERSION")),
+            146,
+            29,
+            60,
+            23,
+            SS_NOPREFIX,
+        )?;
+        control(120, "STATIC", "Library", 210, 23, 94, 28, 0)?;
         control(
             STATS,
             "STATIC",
@@ -1277,10 +1288,11 @@ unsafe fn run() -> Result<()> {
         ..Default::default()
     };
     RegisterClassW(&wc);
+    let caption = HSTRING::from(concat!("LiteWall v", env!("CARGO_PKG_VERSION")));
     let h = CreateWindowExW(
         WS_EX_CONTROLPARENT,
         class,
-        w!("LiteWall"),
+        &caption,
         WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,

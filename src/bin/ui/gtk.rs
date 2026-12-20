@@ -1206,7 +1206,7 @@ fn spacer() -> gtk::Box {
 fn build(gapp: &gtk::Application) {
     let window = gtk::ApplicationWindow::builder()
         .application(gapp)
-        .title("LiteWall")
+        .title(concat!("LiteWall v", env!("CARGO_PKG_VERSION")))
         .default_width(TILE_W * GRID as i32 + 30 + 340)
         .default_height(GRID as i32 * TILE_H + 300)
         .build();
@@ -1224,6 +1224,11 @@ fn build(gapp: &gtk::Application) {
     // ---- left: header, search, gallery, playlist editor, actions ----
     let brand = label("LiteWall");
     brand.add_css_class("brand");
+    let version = muted(concat!("v", env!("CARGO_PKG_VERSION")));
+    version.add_css_class("version");
+    version.set_valign(gtk::Align::End);
+    version.set_margin_bottom(6);
+    version.set_tooltip_text(Some(concat!("LiteWall ", env!("CARGO_PKG_VERSION"))));
     let library_label = label("Library");
     library_label.add_css_class("heading");
     library_label.set_valign(gtk::Align::End);
@@ -1240,6 +1245,7 @@ fn build(gapp: &gtk::Application) {
         14,
         &[
             brand.upcast_ref(),
+            version.upcast_ref(),
             library_label.upcast_ref(),
             stats.upcast_ref(),
             prev.upcast_ref(),
