@@ -47,6 +47,7 @@ USAGE:
   litewall search [query] [--facets|--json]  find wallpapers by title and Wallpaper Engine tags
                                    e.g. type:video res:4k -rating:mature tag:anime
   litewall plasma [on|off]         KDE Plasma: widgets over the live wallpaper (off restores Plasma's)
+  litewall battery [on|off]        pause while on battery power; no arg = show
   litewall start | stop            start / stop the background daemon
   litewall snapshot <monitor> <out.png>
   litewall presets [--type video|scene|web|application] [--json]   Wallpaper Engine presets
@@ -342,6 +343,26 @@ fn run(args: &[String]) -> Result<i32, String> {
             println!("Plasma integration {}", if on { "on" } else { "off" });
             Ok(0)
         }
+        #[cfg(windows)]
+        "battery" => Err("litewall battery is Linux-only".into()),
+        #[cfg(target_os = "linux")]
+        "battery" => {
+            use litewall::{config::Config, daemon};
+            // The raw arguments, because `pos` hides unknown `--flags`.
+            let Some(on) = parse_battery(&args[2..].join(" "))? else {
+                let (set, now) = (Config::load().pause_on_battery, daemon::on_battery_now());
+                let set = if set { "on" } else { "off" };
+                let now = if now { "yes" } else { "no" };
+                println!("pause on battery: {set} (on battery now: {now})");
+                return Ok(0);
+            };
+            let req = json!({"cmd": "battery", "on": on});
+            // Without a running daemon, make the same change directly in the config file.
+            let reply = litewall::ipc::request(&req).unwrap_or_else(|_| {
+                daemon::battery_command(&mut Config::load(), &req, Config::save)
+            });
+            Ok(print_resp(&reply))
+        }
         "detect" => {
             use litewall::we::steam;
             let t = std::time::Instant::now();
@@ -617,6 +638,17 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
 }
 
+/// The words after `litewall battery`: on/off, `None` to show the state, else a usage error.
+#[cfg(target_os = "linux")]
+fn parse_battery(words: &str) -> Result<Option<bool>, String> {
+    match words {
+        "" => Ok(None),
+        "on" => Ok(Some(true)),
+        "off" => Ok(Some(false)),
+        _ => Err("usage: litewall battery [on|off]".into()),
+    }
+}
+
 /// Named single-instance lock; `wait` blocks until the holder exits instead of failing.
 #[cfg(windows)]
 fn lock(name: &str, wait: bool) -> Result<impl Drop, String> {
@@ -707,6 +739,27 @@ fn main() {
         Err(e) => {
             eprintln!("error: {e}");
             std::process::exit(2);
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::parse_battery;
+
+    #[test]
+    // No argument asks for the state; on and off are the only values.
+    fn battery_cmd_no_argument_on_and_off() {
+        assert_eq!(parse_battery(""), Ok(None));
+        assert_eq!(parse_battery("on"), Ok(Some(true)));
+        assert_eq!(parse_battery("off"), Ok(Some(false)));
+    }
+
+    #[test]
+    // Anything else, including flags and extra words, is a usage error.
+    fn battery_cmd_bad_argument() {
+        for bad in ["maybe", "--on", "on off"] {
+            assert!(parse_battery(bad).unwrap_err().starts_with("usage:"));
         }
     }
 }
