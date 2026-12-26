@@ -343,6 +343,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             println!("Plasma integration {}", if on { "on" } else { "off" });
             Ok(0)
         }
+        // Battery pausing exists only in the Linux daemon, so Windows gets a clear error.
         #[cfg(windows)]
         "battery" => Err("litewall battery is Linux-only".into()),
         #[cfg(target_os = "linux")]
@@ -640,6 +641,7 @@ fn run(args: &[String]) -> Result<i32, String> {
 
 /// The words after `litewall battery`: on/off, `None` to show the state, else a usage error.
 #[cfg(target_os = "linux")]
+// Strict match on the joined words, so a typo or extra word never changes the setting.
 fn parse_battery(words: &str) -> Result<Option<bool>, String> {
     match words {
         "" => Ok(None),
@@ -743,6 +745,7 @@ fn main() {
     }
 }
 
+// Tests for the `battery` argument parser; Linux-only because `parse_battery` is.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::parse_battery;

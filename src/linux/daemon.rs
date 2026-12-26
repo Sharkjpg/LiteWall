@@ -115,6 +115,7 @@ pub fn battery_command(
         return fail("expected on: true or false");
     };
     let old = std::mem::replace(&mut cfg.pause_on_battery, on);
+    // Persist before replying, so success is only reported once the setting is stored.
     if let Err(e) = save(cfg) {
         cfg.pause_on_battery = old; // Not saved: keep using the previous value.
         return fail(format!("save config: {e}"));
