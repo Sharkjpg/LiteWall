@@ -776,26 +776,29 @@ mod tests {
     }
 
     #[test]
-    // Every command in the Linux help must be a whole word in each shell's completion file.
+    // Each shell must offer exactly the commands in the Linux help, plus `help` itself.
     fn completions_cover_commands() {
+        use std::collections::BTreeSet;
         // "  litewall a <x> | b   text" gives a and b; words starting with "-" are flags.
-        let commands: Vec<&str> = (USAGE.lines().filter_map(|l| l.strip_prefix("  litewall ")))
+        let mut commands: BTreeSet<&str> = (USAGE.lines())
+            .filter_map(|l| l.strip_prefix("  litewall "))
             .flat_map(|l| l.split("  ").next().unwrap().split(" | "))
             .filter_map(|part| part.split(' ').next().filter(|w| !w.starts_with('-')))
             .collect();
-        assert!(commands.contains(&"stop") && commands.contains(&"battery"));
-        // The files are embedded at compile time, so a moved or deleted one breaks the test build.
-        for file in [
-            include_str!("../../dist/linux/completions/litewall.fish"),
-            include_str!("../../dist/linux/completions/litewall.bash"),
-            include_str!("../../dist/linux/completions/_litewall"),
+        commands.insert("help");
+        let fish = include_str!("../../dist/linux/completions/litewall.fish");
+        let bash = include_str!("../../dist/linux/completions/litewall.bash");
+        let zsh = include_str!("../../dist/linux/completions/_litewall");
+        // Only the text between these marks is offered as a command, not comments or arguments.
+        for (file, open, close) in [
+            (fish, "\nset -l commands ", '\n'),
+            (bash, "\n    *:1) words=\"", '"'),
+            (zsh, "\n_arguments -C '1:command:(", ')'),
         ] {
-            // Comments do not count, and "playlist" must not pass for "list".
-            let code = file.lines().filter(|l| !l.starts_with('#'));
-            let split = |l: &'static str| l.split(|c: char| !c.is_ascii_lowercase() && c != '-');
-            let words: Vec<&str> = code.flat_map(split).collect();
-            let missing: Vec<_> = commands.iter().filter(|c| !words.contains(c)).collect();
-            assert!(missing.is_empty(), "{missing:?} not in {}", &file[..40]);
+            let (_, rest) = file.split_once(open).expect(open);
+            let list = rest.split(close).next().unwrap();
+            let offered: BTreeSet<&str> = list.split_whitespace().collect();
+            assert_eq!(offered, commands, "after {open}");
         }
     }
 }

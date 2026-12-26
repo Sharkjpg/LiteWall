@@ -1,12 +1,10 @@
-# Bash tab completion for the litewall command. Static: it never contacts the daemon.
-# Keep the commands in step with the Linux USAGE text in src/bin/litewall.rs.
+# Bash tab completion for litewall. Static: never contacts the daemon. A test in src/bin/litewall.rs checks the commands.
 # Fills COMPREPLY from fixed words; `compopt` turns on path completion where a path is expected.
 _litewall() {
     local cur=${COMP_WORDS[COMP_CWORD]} words=
     # An option's value comes first, then the word's position after the subcommand.
     case "${COMP_WORDS[1]}:${COMP_WORDS[COMP_CWORD-1]}:$COMP_CWORD" in
-    *:1) words="set clear playlist pause resume toggle list status vram reload wallpaper-dir detect
-        search plasma battery start stop snapshot presets compat shaders smoke help" ;;
+    *:1) words="set clear playlist pause resume toggle list status vram reload wallpaper-dir detect search plasma battery start stop snapshot presets compat shaders smoke help" ;;
     set:--fit:* | playlist:--fit:*) words="cover contain stretch" ;;
     presets:--type:*) words="video scene web application" ;;
     smoke:--type:*) words="video scene preset" ;;
