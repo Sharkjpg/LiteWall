@@ -205,10 +205,14 @@ fn run(args: &[String]) -> Result<i32, String> {
             }
             Ok(print_resp(&send(req, true)?))
         }
-        "clear" => Ok(print_resp(&send(
-            json!({"cmd": "clear", "monitor": pos.get(1).map(|s| s.as_str()).unwrap_or("all")}),
-            false,
-        )?)),
+        "clear" => {
+            // Validate before IPC using raw arguments because pos strips flags and their values.
+            let monitor = parse_clear(&args[1..])?;
+            Ok(print_resp(&send(
+                json!({"cmd": "clear", "monitor": monitor}),
+                false,
+            )?))
+        }
         "playlist" => {
             // litewall playlist <monitor> stop
             // litewall playlist <monitor> <seconds> <wallpaper> <wallpaper>... [--random] [--fit F]
@@ -637,6 +641,19 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
 }
 
+/// Require an explicit target for clear. The daemon resolves monitor names and indices.
+fn parse_clear(words: &[String]) -> Result<&str, String> {
+    // Matching the entire command also rejects flags before clear.
+    if let [cmd, selector] = words {
+        let monitor = selector.trim();
+        // Reject blank targets and options even when surrounded by whitespace.
+        if cmd == "clear" && !monitor.is_empty() && !monitor.starts_with('-') {
+            return Ok(monitor);
+        }
+    }
+    Err("usage: litewall clear <monitor>".into())
+}
+
 /// The arguments after `litewall battery`: on/off, `None` to show the state, else a usage error.
 #[cfg(target_os = "linux")]
 fn parse_battery(words: &[String]) -> Result<Option<bool>, String> {
@@ -739,6 +756,45 @@ fn main() {
         Err(e) => {
             eprintln!("error: {e}");
             std::process::exit(2);
+        }
+    }
+}
+
+// Exercise only the parser so even explicit all-monitor selectors cannot reach a daemon.
+#[cfg(test)]
+mod clear_tests {
+    use super::parse_clear;
+
+    // Keep both all-monitor spellings and platform-specific output names intact.
+    #[test]
+    // Verify that clear returns the single explicit selector unchanged.
+    fn accepts_explicit_monitor() {
+        for target in ["all", "*", "primary", "1", "DISPLAY2", "DP-1"] {
+            assert_eq!(parse_clear(&["clear".into(), target.into()]), Ok(target));
+        }
+    }
+
+    // Include options that the shared positional parser would silently discard.
+    #[test]
+    // Require a usage error for bare clear, blank targets, extra arguments, or flags.
+    fn rejects_missing_blank_extra_and_flag_arguments() {
+        for command in [
+            "clear",
+            "clear ",
+            "clear \t",
+            "clear all 2",
+            "clear -h",
+            "clear --help",
+            "clear all --json",
+            "clear --fit cover primary",
+            "--json clear all",
+        ] {
+            // Split on literal spaces to preserve empty and tab-only arguments.
+            let words: Vec<String> = command.split(' ').map(String::from).collect();
+            assert_eq!(
+                parse_clear(&words).unwrap_err(),
+                "usage: litewall clear <monitor>"
+            );
         }
     }
 }
