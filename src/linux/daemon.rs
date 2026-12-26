@@ -114,6 +114,20 @@ pub fn set_battery(cfg: &mut Config, on: bool, save: fn(&Config) -> std::io::Res
     ok(format!("pause on battery {state}"))
 }
 
+/// The daemon's reply, or that of `edit` (change the config file directly) if no daemon runs.
+pub fn battery_reply(
+    sent: std::io::Result<Value>,
+    edit: impl Fn() -> Value,
+) -> Result<Value, String> {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    sent.or_else(|e| match e.kind() {
+        // No socket, or a stale one nobody listens on: no daemon holds its own copy.
+        NotFound | ConnectionRefused => Ok(edit()),
+        // Timeout, lost reply, ...: a live daemon could ignore or overwrite a direct edit.
+        _ => Err(format!("LiteWall daemon did not confirm the change: {e}")),
+    })
+}
+
 /// The battery pause reason, kept apart from the manual pause and occlusion so that
 /// plugging in only lifts what unplugging caused.
 #[derive(Default)]
