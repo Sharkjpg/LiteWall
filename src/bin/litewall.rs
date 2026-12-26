@@ -360,7 +360,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             // Ask a running daemon first: it keeps its own config copy and applies the change live.
             let sent = litewall::ipc::request(&json!({"cmd": "battery", "on": on}));
             let edit = || daemon::set_battery(&mut Config::load(), on, Config::save);
-            Ok(print_resp(&battery_reply(sent, edit)?))
+            Ok(print_resp(&daemon::battery_reply(sent, edit)?))
         }
         "detect" => {
             use litewall::we::steam;
@@ -649,18 +649,6 @@ fn parse_battery(words: &[String]) -> Result<Option<bool>, String> {
     }
 }
 
-/// The daemon's reply, or that of `edit` (change the config file directly) if no daemon runs.
-#[cfg(target_os = "linux")]
-fn battery_reply(sent: std::io::Result<Value>, edit: impl Fn() -> Value) -> Result<Value, String> {
-    use std::io::ErrorKind::{ConnectionRefused, NotFound};
-    sent.or_else(|e| match e.kind() {
-        // No socket, or a stale one nobody listens on: no daemon holds its own copy.
-        NotFound | ConnectionRefused => Ok(edit()),
-        // Timeout, lost reply, ...: a live daemon could ignore or overwrite a direct edit.
-        _ => Err(format!("LiteWall daemon did not confirm the change: {e}")),
-    })
-}
-
 /// Named single-instance lock; `wait` blocks until the holder exits instead of failing.
 #[cfg(windows)]
 fn lock(name: &str, wait: bool) -> Result<impl Drop, String> {
@@ -759,6 +747,7 @@ fn main() {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use litewall::daemon::battery_reply;
 
     #[test]
     // No argument, on and off are valid; "", flags and extra words are usage errors.

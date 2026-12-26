@@ -7,8 +7,8 @@ use super::library;
 use gtk4::{self as gtk, gdk, glib, pango, prelude::*};
 use litewall::{
     compat::Grade,
-    config::Playlist,
-    ipc,
+    config::{Config, Playlist},
+    daemon, ipc,
     search::{self, Filter, Sort},
 };
 use serde_json::{json, Value};
@@ -200,6 +200,8 @@ enum Event {
     Reply(String, Result<Value, String>),
     /// Where wallpapers are read from; `true` when the user just changed it.
     Folder(Result<String, String>, bool),
+    /// The requested `pause_on_battery` value and the reply to it.
+    Battery(bool, Result<Value, String>),
 }
 
 #[derive(Clone)]
@@ -407,6 +409,7 @@ struct Ui {
     auto: gtk::CheckButton,
     dark: gtk::CheckButton,
     startup: gtk::CheckButton,
+    battery: gtk::CheckButton,
     folder: gtk::Label,
     browse: gtk::Button,
     detect: gtk::Button,
@@ -423,6 +426,22 @@ struct Ui {
     clear: gtk::Button,
     idle: gtk::DropDown,
     info: gtk::Label,
+}
+
+/// The checkbox state and message after asking for `on`: anything but a confirmed
+/// change reverts to the previous state, `!on`, and shows why.
+fn battery_toggle(on: bool, reply: Result<Value, String>) -> (bool, String) {
+    match reply {
+        // Confirmed by the daemon, or saved directly: keep the requested state.
+        Ok(v) if v["ok"] == true => (on, v["msg"].as_str().unwrap_or_default().to_owned()),
+        // Refused, e.g. the save failed or the daemon is too old for the command.
+        Ok(v) => (
+            !on,
+            v["msg"].as_str().unwrap_or("Command failed").to_owned(),
+        ),
+        // No confirmation from a daemon that may be running.
+        Err(e) => (!on, e),
+    }
 }
 
 /// The values behind each filter dropdown (index 0 = any).
@@ -717,6 +736,8 @@ impl App {
             .set_sensitive(!self.busy && self.state["fps_cap"].is_number());
         self.ui.browse.set_sensitive(!self.busy);
         self.ui.detect.set_sensitive(!self.busy);
+        // One request at a time: a click while busy would be dropped, leaving the box wrong.
+        self.ui.battery.set_sensitive(!self.busy);
     }
 
     // ---- playlist editor (same rules as the Win32 one in playlist.rs) ----
@@ -906,6 +927,20 @@ impl App {
                 }
             })();
             inbox.post(Event::Reply(cmd.to_owned(), result));
+        });
+    }
+    /// Sends the battery setting from a worker thread, so a slow daemon cannot freeze the window.
+    fn set_battery(&mut self, on: bool) {
+        // Disables the controls until `Event::Battery` arrives.
+        self.busy = true;
+        self.buttons();
+        self.ui.info.set_text("Working…");
+        let inbox = self.inbox.clone();
+        thread::spawn(move || {
+            let sent = ipc::request(&json!({"cmd":"battery","on":on}));
+            // Same rule as the CLI: edit the config file only if no daemon runs.
+            let edit = || daemon::set_battery(&mut Config::load(), on, Config::save);
+            inbox.post(Event::Battery(on, daemon::battery_reply(sent, edit)));
         });
     }
     fn device(&self) -> &str {
@@ -1117,6 +1152,14 @@ impl App {
                     }
                     Err(e) => self.ui.info.set_text(&e),
                 }
+                self.buttons();
+            }
+            Event::Battery(on, reply) => {
+                self.busy = false;
+                let (checked, message) = battery_toggle(on, reply);
+                // The app is borrowed here, so the toggled handler skips: a revert sends nothing.
+                self.ui.battery.set_active(checked);
+                self.ui.info.set_text(&message);
                 self.buttons();
             }
             Event::Reply(cmd, result) => {
@@ -1499,6 +1542,9 @@ fn build(gapp: &gtk::Application) {
     startup.set_tooltip_text(Some(
         "Start LiteWall's renderer when you log in (~/.config/autostart/litewalld.desktop)",
     ));
+    // Set before its handler is connected, so showing the saved value sends nothing.
+    let battery = gtk::CheckButton::with_label("Pause on battery");
+    battery.set_active(Config::load().pause_on_battery);
     let folder = label("Looking for wallpapers…");
     folder.set_ellipsize(pango::EllipsizeMode::End);
     folder.set_max_width_chars(1);
@@ -1547,6 +1593,7 @@ fn build(gapp: &gtk::Application) {
     inner.append(&auto);
     inner.append(&dark);
     inner.append(&startup);
+    inner.append(&battery);
     inner.append(&gap(6));
     inner.append(&muted("Wallpaper folder"));
     inner.append(&folder);
@@ -1638,6 +1685,7 @@ fn build(gapp: &gtk::Application) {
             auto,
             dark: dark.clone(),
             startup: startup.clone(),
+            battery: battery.clone(),
             folder,
             browse: browse.clone(),
             detect: detect.clone(),
@@ -1776,6 +1824,9 @@ fn build(gapp: &gtk::Application) {
         }
     });
     startup.connect_toggled(move |_| f());
+    // A click sends the new value; `set_battery` disables the box until the answer arrives.
+    let f = on(|a| a.set_battery(a.ui.battery.is_active()));
+    battery.connect_toggled(move |_| f());
 
     // Typing anywhere searches; Esc clears the search, then closes; Ctrl+F focuses it.
     search.set_key_capture_widget(Some(&window));
@@ -1932,4 +1983,35 @@ pub fn main() {
         build(gapp)
     });
     gapp.run_with_args::<&str>(&[]);
+}
+
+// Tests for the "Pause on battery" checkbox decision; no display is needed.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    // A confirmed request keeps the requested state, switching on or off.
+    fn battery_toggle_on_and_off() {
+        for on in [true, false] {
+            let reply = Ok(json!({"ok":true,"msg":"done"}));
+            assert_eq!(battery_toggle(on, reply), (on, "done".into()));
+        }
+    }
+
+    #[test]
+    // A request the daemon did not confirm restores the previous state and shows the error.
+    fn battery_toggle_daemon_error_reverts() {
+        let reply = Err("timed out".into());
+        assert_eq!(battery_toggle(false, reply), (true, "timed out".into()));
+    }
+
+    #[test]
+    // The real failed-save reply also restores the previous state.
+    fn battery_toggle_save_error_reverts() {
+        let full = |_: &Config| Err(std::io::Error::other("full"));
+        let reply = daemon::set_battery(&mut Config::default(), true, full);
+        let want = (false, "save config: full".into());
+        assert_eq!(battery_toggle(true, Ok(reply)), want);
+    }
 }
