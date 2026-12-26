@@ -629,9 +629,7 @@ impl EffectStack {
         let (dst, srv) = self
             .screen_copies
             .get_or_try_insert((w, h, fmt as i32), || {
-                // No pooled copy of this size and format: make one, keeping its target and shader views.
-                gfx.render_texture(w, h, fmt)
-                    .map(|(_, rtv, srv)| (rtv, srv))
+                gfx.render_texture(w, h, fmt).map(|(_, rtv, srv)| (rtv, srv))
             })
             .ok()?;
         gfx.copy_rt(dst, t.rtv);

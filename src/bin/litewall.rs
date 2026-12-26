@@ -350,19 +350,16 @@ fn run(args: &[String]) -> Result<i32, String> {
         "battery" => {
             use litewall::{config::Config, daemon};
             // The raw arguments, because `pos` hides unknown `--flags`.
-            let Some(on) = parse_battery(&args[2..].join(" "))? else {
+            let Some(on) = parse_battery(&args[2..])? else {
                 let (set, now) = (Config::load().pause_on_battery, daemon::on_battery_now());
                 let set = if set { "on" } else { "off" };
                 let now = if now { "yes" } else { "no" };
                 println!("pause on battery: {set} (on battery now: {now})");
                 return Ok(0);
             };
-            let req = json!({"cmd": "battery", "on": on});
-            // Without a running daemon, make the same change directly in the config file.
-            let reply = litewall::ipc::request(&req).unwrap_or_else(|_| {
-                daemon::battery_command(&mut Config::load(), &req, Config::save)
-            });
-            Ok(print_resp(&reply))
+            let sent = litewall::ipc::request(&json!({"cmd": "battery", "on": on}));
+            let edit = || daemon::set_battery(&mut Config::load(), on, Config::save);
+            Ok(print_resp(&battery_reply(sent, edit)?))
         }
         "detect" => {
             use litewall::we::steam;
@@ -639,16 +636,28 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
 }
 
-/// The words after `litewall battery`: on/off, `None` to show the state, else a usage error.
+/// The arguments after `litewall battery`: on/off, `None` to show the state, else a usage error.
 #[cfg(target_os = "linux")]
-// Strict match on the joined words, so a typo or extra word never changes the setting.
-fn parse_battery(words: &str) -> Result<Option<bool>, String> {
+fn parse_battery(words: &[String]) -> Result<Option<bool>, String> {
     match words {
-        "" => Ok(None),
-        "on" => Ok(Some(true)),
-        "off" => Ok(Some(false)),
+        [] => Ok(None),
+        [w] if w == "on" => Ok(Some(true)),
+        [w] if w == "off" => Ok(Some(false)),
+        // Also an explicit "" and extra words, so a typo never changes the setting.
         _ => Err("usage: litewall battery [on|off]".into()),
     }
+}
+
+/// The daemon's reply, or that of `edit` (change the config file directly) if no daemon runs.
+#[cfg(target_os = "linux")]
+fn battery_reply(sent: std::io::Result<Value>, edit: impl Fn() -> Value) -> Result<Value, String> {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    sent.or_else(|e| match e.kind() {
+        // No socket, or a stale one nobody listens on: no daemon holds its own copy.
+        NotFound | ConnectionRefused => Ok(edit()),
+        // Timeout, lost reply, ...: a live daemon could ignore or overwrite a direct edit.
+        _ => Err(format!("LiteWall daemon did not confirm the change: {e}")),
+    })
 }
 
 /// Named single-instance lock; `wait` blocks until the holder exits instead of failing.
@@ -745,24 +754,33 @@ fn main() {
     }
 }
 
-// Tests for the `battery` argument parser; Linux-only because `parse_battery` is.
+// Tests for the `battery` command's arguments and its fallback without a daemon.
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::parse_battery;
+    use super::*;
 
     #[test]
-    // No argument asks for the state; on and off are the only values.
-    fn battery_cmd_no_argument_on_and_off() {
-        assert_eq!(parse_battery(""), Ok(None));
-        assert_eq!(parse_battery("on"), Ok(Some(true)));
-        assert_eq!(parse_battery("off"), Ok(Some(false)));
+    // No argument, on and off are valid; "", flags and extra words are usage errors.
+    fn battery_cmd_no_argument_on_off_and_bad_argument() {
+        assert_eq!(parse_battery(&[]), Ok(None));
+        assert_eq!(parse_battery(&["on".into()]), Ok(Some(true)));
+        assert_eq!(parse_battery(&["off".into()]), Ok(Some(false)));
+        // Split at spaces, so the last two are two arguments each.
+        for bad in ["maybe", "", "--on", "on off", "on "] {
+            let words: Vec<String> = bad.split(' ').map(String::from).collect();
+            assert!(parse_battery(&words).unwrap_err().starts_with("usage:"));
+        }
     }
 
     #[test]
-    // Anything else, including flags and extra words, is a usage error.
-    fn battery_cmd_bad_argument() {
-        for bad in ["maybe", "--on", "on off"] {
-            assert!(parse_battery(bad).unwrap_err().starts_with("usage:"));
+    // The config file is edited directly only when certainly no daemon is running.
+    fn battery_cmd_fallback_needs_an_absent_daemon() {
+        use std::io::ErrorKind::*;
+        for absent in [NotFound, ConnectionRefused] {
+            assert_eq!(battery_reply(Err(absent.into()), || json!(1)), Ok(json!(1)));
+        }
+        for unclear in [WouldBlock, InvalidData, BrokenPipe, PermissionDenied] {
+            assert!(battery_reply(Err(unclear.into()), || panic!("wrote config")).is_err());
         }
     }
 }

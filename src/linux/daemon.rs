@@ -102,20 +102,10 @@ pub fn on_battery_now() -> bool {
     on_battery(Path::new(POWER_SUPPLY_DIR))
 }
 
-/// `litewall battery on|off`: store `req["on"]` through `save` and return the reply. `cfg` keeps
-/// its old value if saving fails. The daemon's next `step`, which follows every request, then
-/// pauses or resumes through `BatteryPause::poll`, so other pause reasons are not touched.
-pub fn battery_command(
-    cfg: &mut Config,
-    req: &Value,
-    save: impl FnOnce(&Config) -> std::io::Result<()>,
-) -> Value {
-    // A malformed request must not count as "off".
-    let Some(on) = req["on"].as_bool() else {
-        return fail("expected on: true or false");
-    };
+/// `litewall battery on|off`: store the setting through `save`. The daemon's next `step` then
+/// pauses or resumes through `BatteryPause::poll`; no other pause reason is touched.
+pub fn set_battery(cfg: &mut Config, on: bool, save: fn(&Config) -> std::io::Result<()>) -> Value {
     let old = std::mem::replace(&mut cfg.pause_on_battery, on);
-    // Persist before replying, so success is only reported once the setting is stored.
     if let Err(e) = save(cfg) {
         cfg.pause_on_battery = old; // Not saved: keep using the previous value.
         return fail(format!("save config: {e}"));
@@ -1138,8 +1128,11 @@ impl Daemon {
                 Err(e) => fail(e),
             },
             "web" => fail(crate::web::UNSUPPORTED),
-            // Takes effect in the `step` that follows this request.
-            "battery" => battery_command(&mut self.cfg, &req, Config::save),
+            "battery" => match req["on"].as_bool() {
+                Some(on) => set_battery(&mut self.cfg, on, Config::save),
+                // A malformed request must not count as "off".
+                None => fail("expected on: true or false"),
+            },
             "wallpaper_dir" => {
                 // `path`: the folder holding the wallpapers; null = auto-detect.
                 let dir = req
@@ -1699,38 +1692,23 @@ mod tests {
     }
 
     #[test]
-    // Turning it on while unplugged pauses at the very next poll.
-    fn battery_cmd_on() {
-        let f = Fake::discharging("cmd-on");
+    // On pauses at the next poll; off lifts only the battery pause, never a manual one.
+    fn battery_cmd_on_then_off_while_manually_paused_stays_paused() {
+        let f = Fake::discharging("cmd");
         let (mut cfg, mut b, now) = (Config::default(), BatteryPause::default(), Instant::now());
-        b.poll(cfg.pause_on_battery, &f.0, now);
-        let r = battery_command(&mut cfg, &json!({"on": true}), |_| Ok(()));
-        assert_eq!(r, ok("pause on battery on"));
+        assert_eq!(set_battery(&mut cfg, true, |_| Ok(()))["ok"], true);
         assert!(b.poll(cfg.pause_on_battery, &f.0, now) && b.or_manual(false));
-    }
-
-    #[test]
-    // Turning it off lifts the battery pause at once, but never a manual one.
-    fn battery_cmd_off_while_manually_paused_stays_paused() {
-        let f = Fake::discharging("cmd-off");
-        let (mut cfg, mut b, now) = (Config::default(), BatteryPause::default(), Instant::now());
-        (cfg.pause_on_battery, cfg.paused) = (true, true);
+        assert_eq!(set_battery(&mut cfg, false, |_| Ok(()))["ok"], true);
         assert!(b.poll(cfg.pause_on_battery, &f.0, now));
-        let r = battery_command(&mut cfg, &json!({"on": false}), |_| Ok(()));
-        assert_eq!(r, ok("pause on battery off"));
-        assert!(b.poll(cfg.pause_on_battery, &f.0, now) && !b.or_manual(false));
-        assert!(cfg.paused && b.or_manual(cfg.paused));
+        assert!(!b.or_manual(false) && b.or_manual(true));
     }
 
     #[test]
-    // A failed save or a malformed request reports an error and keeps the old value.
-    fn battery_cmd_failure_keeps_the_value() {
+    // A failed save reports the error and keeps the old value.
+    fn battery_cmd_failed_save_keeps_the_value() {
         let mut cfg = Config::default();
-        let full = |_: &Config| Err(std::io::Error::other("disk full"));
-        let r = battery_command(&mut cfg, &json!({"on": true}), full);
-        assert_eq!(r, fail("save config: disk full"));
-        let r = battery_command(&mut cfg, &json!({}), |_| panic!("must not save"));
-        assert!(r["ok"] == false && !cfg.pause_on_battery);
+        let r = set_battery(&mut cfg, true, |_| Err(std::io::Error::other("full")));
+        assert!(r == fail("save config: full") && !cfg.pause_on_battery);
     }
 
     #[test]
