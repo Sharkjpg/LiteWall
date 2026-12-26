@@ -75,6 +75,7 @@ fn on_battery(dir: &Path) -> bool {
         return false;
     };
     let mut discharging = false;
+    // Look at every listed supply: any online external one ends the search, a discharging battery is remembered.
     for supply in entries.flatten().map(|e| e.path()) {
         // One sysfs attribute, without its trailing newline ("" if it cannot be read).
         let attr = |name: &str| {
@@ -624,6 +625,7 @@ impl Daemon {
         );
         s.w = ds.w;
         s.h = ds.h;
+        // The window and its EGL surface were created: keep them so this monitor is drawn from now on.
         s.output = Some(Output {
             shown: None,
             ds,
@@ -1506,6 +1508,7 @@ impl Drop for Daemon {
     }
 }
 
+// Battery detection and pause tests, run against fake sysfs folders so no real battery is needed.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1536,12 +1539,14 @@ mod tests {
         }
     }
     impl Drop for Fake {
+        // Delete the temporary folder even when a test fails, so runs leave nothing behind.
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
     #[test]
+    // An unplugged laptop (battery discharging, mains offline) counts as on battery.
     fn battery_discharging() {
         let f = Fake::discharging("discharging");
         f.supply("AC", &[("type", "Mains"), ("online", "0")]);
@@ -1549,7 +1554,9 @@ mod tests {
     }
 
     #[test]
+    // An online charger must override a battery that still reports discharging.
     fn battery_external_power_online() {
+        // Both kinds of external supply the detector accepts.
         for kind in ["Mains", "USB"] {
             let f = Fake::discharging(kind);
             f.supply("AC", &[("type", kind), ("online", "1")]);
@@ -1558,6 +1565,7 @@ mod tests {
     }
 
     #[test]
+    // A desktop with no battery never counts as on battery, even with its mains reported offline.
     fn battery_absent() {
         let f = Fake::new("absent");
         f.supply("AC", &[("type", "Mains"), ("online", "0")]);
@@ -1565,6 +1573,7 @@ mod tests {
     }
 
     #[test]
+    // A peripheral's own battery (scope Device) must not pause the wallpaper.
     fn battery_wireless_mouse_only() {
         let f = Fake::new("mouse");
         let mouse = [
@@ -1577,6 +1586,7 @@ mod tests {
     }
 
     #[test]
+    // An unreadable folder or a supply without attributes falls back to "not on battery".
     fn battery_missing_folder_or_files() {
         let f = Fake::new("missing");
         assert!(!on_battery(&f.0.join("nope")));
@@ -1585,6 +1595,7 @@ mod tests {
     }
 
     #[test]
+    // Plugging in lifts only the battery reason; a manual pause stays in force.
     fn battery_manual_pause_survives_plugging_in() {
         let f = Fake::discharging("manual");
         let (mut b, now) = (BatteryPause::default(), Instant::now());
@@ -1595,6 +1606,7 @@ mod tests {
     }
 
     #[test]
+    // The setting defaults to off, and sysfs is re-read only once BATTERY_POLL has passed.
     fn battery_poll_is_throttled_and_off_by_default() {
         let f = Fake::discharging("throttle");
         let (mut b, now) = (BatteryPause::default(), Instant::now());
