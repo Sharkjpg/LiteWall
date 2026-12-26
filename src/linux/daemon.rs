@@ -120,10 +120,22 @@ impl BatteryPause {
         was != self.active
     }
 
+    /// `next`, pulled earlier if the supplies are due for a read before then, so plugging in
+    /// or unplugging is noticed even when nothing else would wake the daemon.
+    fn wake_by(&self, next: Instant) -> Instant {
+        self.next_poll.map_or(next, |t| t.min(next))
+    }
+
     /// Whether everything is paused: by the user, by the battery, or both.
     fn or_manual(&self, user_paused: bool) -> bool {
         user_paused || self.active
     }
+}
+
+/// Whether an output still lacks a frame of wallpaper `key`. `shown` is `None` when there is
+/// no output at all: nothing could be drawn into it, so it must not keep a decoder running.
+fn lacks_frame(shown: Option<Option<&str>>, key: &str) -> bool {
+    shown.is_some_and(|frame| frame != Some(key))
 }
 
 /// A window on screen plus the offscreen frame it shows.
@@ -515,6 +527,17 @@ impl Daemon {
     /// Decide for each slot whether it should be decoding.
     fn update_play_states(&mut self, now: Instant) {
         let global_pause = self.battery.or_manual(self.user_paused);
+        // On battery only: rendering is what normally creates an output, and paused content is
+        // never rendered. Create missing ones here so they can receive their first frame.
+        if self.battery.active && !self.user_paused {
+            for i in 0..self.surfaces.len() {
+                let s = &self.surfaces[i];
+                if s.key.is_some() && s.covered.is_none() && s.output.is_none() {
+                    // A failed creation leaves no output until its retry time has passed.
+                    self.ensure_output(i, now);
+                }
+            }
+        }
         for (key, slot) in self.slots.iter_mut() {
             let visible = self
                 .surfaces
@@ -526,7 +549,7 @@ impl Daemon {
                 && self.surfaces.iter().any(|s| {
                     s.key.as_deref() == Some(key)
                         && s.covered.is_none()
-                        && s.output.as_ref().and_then(|o| o.shown.as_ref()) != Some(key)
+                        && lacks_frame(s.output.as_ref().map(|o| o.shown.as_deref()), key)
                 });
             let want = visible && (!global_pause || first_frame);
             if want != slot.playing {
@@ -635,19 +658,35 @@ impl Daemon {
         Ok(())
     }
 
-    fn render_surface(&mut self, i: usize, now: Instant) {
-        if self.surfaces[i].output.is_none() {
-            if self.surfaces[i].retry_at.is_some_and(|t| now < t) {
-                return;
-            }
-            if let Err(e) = self.open_output(i) {
-                let s = &mut self.surfaces[i];
+    /// Make sure surface `i` has an output. False while creation is failing.
+    fn ensure_output(&mut self, i: usize, now: Instant) -> bool {
+        if self.surfaces[i].output.is_some() {
+            return true;
+        }
+        // A recent failure: wait for the retry time instead of hammering the display server.
+        if self.surfaces[i].retry_at.is_some_and(|t| now < t) {
+            return false;
+        }
+        let _ = self.gfx.make_current(None);
+        let opened = self.open_output(i);
+        let s = &mut self.surfaces[i];
+        match opened {
+            // The new window is empty, so it needs a draw.
+            Ok(()) => s.dirty = true,
+            Err(e) => {
                 crate::error!("{}: {e}", s.mon.short_name());
                 s.error = Some(e);
                 s.retry_at = Some(now + Duration::from_secs(5));
                 s.dirty = false;
-                return;
             }
+        }
+        s.output.is_some()
+    }
+
+    fn render_surface(&mut self, i: usize, now: Instant) {
+        // Nothing to draw into until the window exists.
+        if !self.ensure_output(i, now) {
+            return;
         }
         let s = &mut self.surfaces[i];
         let out = s.output.as_ref().unwrap();
@@ -1449,6 +1488,10 @@ impl Daemon {
         if let Some(t) = self.trim_after_load {
             next = next.min(t);
         }
+        // With the setting on, wake for the next supply read even when paused or idle.
+        if self.cfg.pause_on_battery {
+            next = self.battery.wake_by(next);
+        }
         let trim_check = self.started + Duration::from_secs(3);
         if all_idle && !self.ws_trimmed && trim_check > now {
             next = next.min(trim_check);
@@ -1619,5 +1662,26 @@ mod tests {
         assert!(!b.poll(true, &f.0, now + BATTERY_POLL / 2) && b.active);
         // Turning the setting off lifts the battery pause at once.
         assert!(b.poll(false, &f.0, now) && !b.active);
+    }
+
+    #[test]
+    // Only an existing output without this wallpaper's frame keeps the decoder running.
+    fn battery_first_frame_needs_an_output() {
+        assert!(!lacks_frame(None, "a"));
+        assert!(lacks_frame(Some(None), "a"));
+        assert!(lacks_frame(Some(Some("b")), "a"));
+        assert!(!lacks_frame(Some(Some("a")), "a"));
+    }
+
+    #[test]
+    // An idle daemon's far-off deadline is pulled in to the next supply read.
+    fn battery_poll_bounds_the_wakeup() {
+        let f = Fake::new("wakeup");
+        let (mut b, now) = (BatteryPause::default(), Instant::now());
+        let far = now + BATTERY_POLL * 10;
+        assert_eq!(b.wake_by(far), far);
+        b.poll(true, &f.0, now);
+        assert_eq!(b.wake_by(far), now + BATTERY_POLL);
+        assert_eq!(b.wake_by(now), now);
     }
 }
