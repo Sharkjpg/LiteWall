@@ -132,6 +132,10 @@ pub struct Config {
     /// Plasma wallpaper plugin, so desktop widgets stay on top (`litewall plasma on|off`).
     #[serde(default = "default_true")]
     pub plasma_integration: bool,
+    /// Linux only (accepted and ignored on Windows): pause while the machine runs on battery.
+    /// Off by default, and absent from older config files.
+    #[serde(default)]
+    pub pause_on_battery: bool,
 }
 
 fn default_web_mb() -> u32 {
@@ -158,6 +162,7 @@ impl Default for Config {
             web_wallpapers: false,
             web_memory_mb: default_web_mb(),
             plasma_integration: true,
+            pause_on_battery: false,
         }
     }
 }
