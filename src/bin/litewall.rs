@@ -774,4 +774,27 @@ mod tests {
             assert!(battery_reply(Err(unclear.into()), || panic!("wrote config")).is_err());
         }
     }
+
+    #[test]
+    // Every command in the Linux help must be a whole word in each shell's completion file.
+    fn completions_cover_commands() {
+        // "  litewall a <x> | b   text" gives a and b; words starting with "-" are flags.
+        let commands: Vec<&str> = (USAGE.lines().filter_map(|l| l.strip_prefix("  litewall ")))
+            .flat_map(|l| l.split("  ").next().unwrap().split(" | "))
+            .filter_map(|part| part.split(' ').next().filter(|w| !w.starts_with('-')))
+            .collect();
+        assert!(commands.contains(&"stop") && commands.contains(&"battery"));
+        for file in [
+            include_str!("../../dist/linux/completions/litewall.fish"),
+            include_str!("../../dist/linux/completions/litewall.bash"),
+            include_str!("../../dist/linux/completions/_litewall"),
+        ] {
+            // Comments do not count, and "playlist" must not pass for "list".
+            let code = file.lines().filter(|l| !l.starts_with('#'));
+            let split = |l: &'static str| l.split(|c: char| !c.is_ascii_lowercase() && c != '-');
+            let words: Vec<&str> = code.flat_map(split).collect();
+            let missing: Vec<_> = commands.iter().filter(|c| !words.contains(c)).collect();
+            assert!(missing.is_empty(), "{missing:?} not in {}", &file[..40]);
+        }
+    }
 }

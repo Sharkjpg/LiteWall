@@ -9,6 +9,10 @@ bin="$HOME/.local/bin"
 autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+# Per-user folders where each shell looks for completions.
+fishc="${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions"
+bashc="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
+zshc="${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions"
 
 case "${1:-}" in
 --uninstall)
@@ -16,6 +20,7 @@ case "${1:-}" in
     systemctl --user disable --now litewalld.service 2>/dev/null || true
     rm -f "$bin/litewall" "$bin/litewalld" "$bin/litewall-ui" "$autostart/litewalld.desktop" \
         "$units/litewalld.service" "$apps/litewall.desktop"
+    rm -f "$fishc/litewall.fish" "$bashc/litewall" "$zshc/_litewall"
     echo "LiteWall removed (settings in ~/.config/litewall were kept)."
     exit 0 ;;
 esac
@@ -35,6 +40,11 @@ fi
 mkdir -p "$bin" "$apps"
 install -m 755 "$here/litewall" "$here/litewalld" "$here/litewall-ui" "$bin/"
 sed "s|^Exec=.*|Exec=$bin/litewall-ui|" "$here/litewall.desktop" > "$apps/litewall.desktop"
+# Tab completion; bash and zsh look files up by these names, so the bash one loses its suffix.
+install -Dm 644 "$here/completions/litewall.fish" "$fishc/litewall.fish"
+install -Dm 644 "$here/completions/litewall.bash" "$bashc/litewall"
+install -Dm 644 "$here/completions/_litewall" "$zshc/_litewall"
+echo "note: zsh users: for tab completion, add $zshc to fpath before compinit if needed."
 
 if [ "${1:-}" = "--systemd" ]; then
     mkdir -p "$units"
