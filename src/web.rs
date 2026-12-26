@@ -769,7 +769,8 @@ impl WebContent {
                         }
                         if v.prime.is_some_and(|p| Instant::now() < p) {
                             // Still priming: stays visible until the still is due.
-                        } else if !t.visible && t.still && !v.has_still && !v.capturing && !v.warm {
+                        } else if !t.visible && t.still && !v.has_still && !v.capturing && !v.warm
+                        {
                             // Never rendered (created while covered): show it, capture later.
                             v.warm = true;
                             v.prime = Some(Instant::now() + PRIME);
@@ -819,12 +820,7 @@ impl WebContent {
 
     /// When a page created while paused is due for its still (call `sync` then).
     pub fn next_prime(&self) -> Option<Instant> {
-        self.inner
-            .borrow()
-            .views
-            .iter()
-            .filter_map(|v| v.prime)
-            .min()
+        self.inner.borrow().views.iter().filter_map(|v| v.prime).min()
     }
 
     /// Frames captured for paused displays since the last call.
