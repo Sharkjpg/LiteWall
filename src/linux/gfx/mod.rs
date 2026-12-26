@@ -469,7 +469,11 @@ impl Gfx {
     }
 
     /// Create an EGL window surface for a native window (`Window` XID or `wl_egl_window*`).
-    pub fn create_window_surface(&self, native_window: *mut c_void) -> Result<egl::Surface> {
+    ///
+    /// # Safety
+    /// `native_window` must be a live native window of this EGL display's platform: EGL
+    /// dereferences a `wl_egl_window*` without being able to check it.
+    pub unsafe fn create_window_surface(&self, native_window: *mut c_void) -> Result<egl::Surface> {
         let s = unsafe {
             self.egl
                 .create_window_surface(self.display, self.config, native_window, None)
