@@ -767,6 +767,7 @@ mod clear_tests {
 
     // Keep both all-monitor spellings and platform-specific output names intact.
     #[test]
+    // Verify that clear returns the single explicit selector unchanged.
     fn accepts_explicit_monitor() {
         for target in ["all", "*", "primary", "1", "DISPLAY2", "DP-1"] {
             assert_eq!(parse_clear(&["clear".into(), target.into()]), Ok(target));
@@ -775,6 +776,7 @@ mod clear_tests {
 
     // Include options that the shared positional parser would silently discard.
     #[test]
+    // Require a usage error for bare clear, blank targets, extra arguments, or flags.
     fn rejects_missing_blank_extra_and_flag_arguments() {
         for command in [
             "clear",
