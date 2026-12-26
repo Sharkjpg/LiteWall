@@ -97,6 +97,23 @@ fn on_battery(dir: &Path) -> bool {
     discharging
 }
 
+/// Whether this PC runs on battery right now (for `litewall battery`).
+pub fn on_battery_now() -> bool {
+    on_battery(Path::new(POWER_SUPPLY_DIR))
+}
+
+/// `litewall battery on|off`: store the setting through `save`. The daemon's next `step` then
+/// pauses or resumes through `BatteryPause::poll`; no other pause reason is touched.
+pub fn set_battery(cfg: &mut Config, on: bool, save: fn(&Config) -> std::io::Result<()>) -> Value {
+    let old = std::mem::replace(&mut cfg.pause_on_battery, on);
+    if let Err(e) = save(cfg) {
+        cfg.pause_on_battery = old; // Not saved: keep using the previous value.
+        return fail(format!("save config: {e}"));
+    }
+    let state = if on { "on" } else { "off" };
+    ok(format!("pause on battery {state}"))
+}
+
 /// The battery pause reason, kept apart from the manual pause and occlusion so that
 /// plugging in only lifts what unplugging caused.
 #[derive(Default)]
@@ -1111,6 +1128,12 @@ impl Daemon {
                 Err(e) => fail(e),
             },
             "web" => fail(crate::web::UNSUPPORTED),
+            // Sent by `litewall battery on|off`: saves the setting; the next `step` applies it.
+            "battery" => match req["on"].as_bool() {
+                Some(on) => set_battery(&mut self.cfg, on, Config::save),
+                // A malformed request must not count as "off".
+                None => fail("expected on: true or false"),
+            },
             "wallpaper_dir" => {
                 // `path`: the folder holding the wallpapers; null = auto-detect.
                 let dir = req
@@ -1667,6 +1690,26 @@ mod tests {
         assert!(!b.poll(true, &f.0, now + BATTERY_POLL / 2) && b.active);
         // Turning the setting off lifts the battery pause at once.
         assert!(b.poll(false, &f.0, now) && !b.active);
+    }
+
+    #[test]
+    // On pauses at the next poll; off lifts only the battery pause, never a manual one.
+    fn battery_cmd_on_then_off_while_manually_paused_stays_paused() {
+        let f = Fake::discharging("cmd");
+        let (mut cfg, mut b, now) = (Config::default(), BatteryPause::default(), Instant::now());
+        assert_eq!(set_battery(&mut cfg, true, |_| Ok(()))["ok"], true);
+        assert!(b.poll(cfg.pause_on_battery, &f.0, now) && b.or_manual(false));
+        assert_eq!(set_battery(&mut cfg, false, |_| Ok(()))["ok"], true);
+        assert!(b.poll(cfg.pause_on_battery, &f.0, now));
+        assert!(!b.or_manual(false) && b.or_manual(true));
+    }
+
+    #[test]
+    // A failed save reports the error and keeps the old value.
+    fn battery_cmd_failed_save_keeps_the_value() {
+        let mut cfg = Config::default();
+        let r = set_battery(&mut cfg, true, |_| Err(std::io::Error::other("full")));
+        assert!(r == fail("save config: full") && !cfg.pause_on_battery);
     }
 
     #[test]

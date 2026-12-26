@@ -79,6 +79,7 @@ Since v0.5.0 the daemon, the CLI and the `litewall-ui` browser also run on Linux
   pause while a system battery is discharging with no mains or USB power, and resume when
   plugged in; a manual pause stays. `litewall resume` does not override it. A wallpaper that
   is not on screen yet plays until its first frame is drawn. Windows ignores the setting.
+  Or run `litewall battery on|off`: it applies at once, and no argument shows the state.
 * **Browser**: `litewall-ui` is a GTK 4 window laid out like the Win32 one: the 5-wide
   gallery with compatibility dots and playlist numbers, search and tag filters, the
   playlist editor, preview, display, fit, scene FPS, pause, clear, close after applying,
