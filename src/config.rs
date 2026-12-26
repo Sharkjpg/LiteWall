@@ -3,7 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -201,28 +203,110 @@ pub fn log_path() -> PathBuf {
 
 impl Config {
     pub fn load() -> Config {
-        let p = config_path();
-        match std::fs::read_to_string(&p) {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-                crate::log::warn(&format!(
-                    "config {} unreadable ({e}); using defaults",
-                    p.display()
-                ));
-                Config::default()
-            }),
-            Err(_) => Config::default(),
-        }
+        load_from(&config_path())
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let p = config_path();
-        if let Some(d) = p.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let tmp = p.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self).unwrap())?;
-        std::fs::rename(&tmp, &p)
+        save_to(self, &config_path())
     }
+}
+
+/// Reads the config at `p`; falls back to defaults, preserving a file that does not parse.
+fn load_from(p: &Path) -> Config {
+    match read_config(p) {
+        // Parsed, or no file yet (first run): nothing needs to be preserved.
+        Ok(found) => found.unwrap_or_default(),
+        // The message names what failed; `save_to` repeats the check before overwriting.
+        Err(e) => {
+            crate::log::warn(&format!("{e}; using defaults"));
+            Config::default()
+        }
+    }
+}
+
+/// Parses `p` (`None` if missing). Unparsable bytes are copied to `<p>.bad` first, so
+/// both loading and saving preserve them. Every failure is returned as an error.
+fn read_config(p: &Path) -> io::Result<Option<Config>> {
+    // Read bytes, not text: a file that is not UTF-8 must be preserved too.
+    let bytes = match std::fs::read(p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        // It exists but cannot be read, so it cannot be copied either.
+        Err(e) => {
+            let msg = format!("config {} unreadable ({e})", p.display());
+            return Err(io::Error::new(e.kind(), msg));
+        }
+    };
+    let error = match serde_json::from_slice(&bytes) {
+        Ok(c) => return Ok(Some(c)),
+        Err(e) => e,
+    };
+    // Append to the whole name: config.json becomes config.json.bad.
+    let mut bad = p.as_os_str().to_owned();
+    bad.push(".bad");
+    let bad = PathBuf::from(bad);
+    // An identical copy from an earlier attempt needs no rewrite.
+    if !std::fs::read(&bad).is_ok_and(|old| old == bytes) {
+        write_atomic(&bad, &bytes).map_err(|e| {
+            let msg = format!(
+                "config {} does not parse ({error}) and copying it to {} failed ({e})",
+                p.display(),
+                bad.display()
+            );
+            io::Error::new(e.kind(), msg)
+        })?;
+    }
+    crate::log::warn(&format!(
+        "config {} does not parse ({error}); copied to {}",
+        p.display(),
+        bad.display()
+    ));
+    Ok(None)
+}
+
+/// Writes `config` to `p` without ever leaving a partial or unpreserved file behind.
+fn save_to(config: &Config, p: &Path) -> io::Result<()> {
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    // Stops here, leaving the old file alone, if it is unreadable and has no copy.
+    read_config(p)?;
+    write_atomic(p, serde_json::to_string_pretty(config)?.as_bytes())
+}
+
+/// Replaces `p` through a synced temp file and a rename, writing through symlinks.
+fn write_atomic(p: &Path, bytes: &[u8]) -> io::Result<()> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let mut target = p.to_path_buf();
+    // Follow links by hand so a link to a not yet existing file also survives.
+    // The hop limit ends link loops.
+    let mut hops = 0;
+    while std::fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+        hops += 1;
+        if hops > 40 {
+            return Err(io::Error::other("too many levels of symbolic links"));
+        }
+        let link = std::fs::read_link(&target)?;
+        // A relative link starts at its own folder; an absolute one replaces the path.
+        target = target.parent().unwrap_or(Path::new("")).join(link);
+    }
+    // Same folder keeps the rename atomic; process id and counter keep writers apart.
+    let mut tmp = target.clone().into_os_string();
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    tmp.push(format!(".{}-{seq}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    // `create_new` never reuses another writer's file, which must not be removed below.
+    let mut file = std::fs::File::create_new(&tmp)?;
+    // The data must be on disk before the rename makes it the live file.
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    // Windows cannot rename or delete reliably while the handle is open.
+    drop(file);
+    let result = written.and_then(|()| std::fs::rename(&tmp, &target));
+    if result.is_err() {
+        // Best effort: the original error matters more than a failed cleanup.
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -266,5 +350,114 @@ mod tests {
         assert_eq!(serde_json::from_str::<Config>(&s).unwrap(), c);
         assert_eq!("fill".parse::<Fit>().unwrap(), Fit::Cover);
         assert!("x".parse::<Fit>().is_err());
+    }
+
+    /// Empty per-test folder, so the real user config is never touched.
+    fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("litewall-{name}-{}", std::process::id()));
+        // A leftover from an earlier run with the same process id would skew listings.
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Sorted file names, to show which files a call left behind.
+    fn names(d: &Path) -> Vec<String> {
+        let mut n: Vec<String> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        n.sort();
+        n
+    }
+
+    /// A saved config loads back unchanged and no temp file remains.
+    #[test]
+    fn config_safe_round_trip() {
+        let d = temp_dir("roundtrip");
+        let p = d.join("config.json");
+        let c = Config {
+            fps_cap: 45,
+            ..Config::default()
+        };
+        // The second save exercises replacing an existing file.
+        save_to(&Config::default(), &p).unwrap();
+        save_to(&c, &p).unwrap();
+        assert_eq!(load_from(&p), c);
+        assert_eq!(names(&d), ["config.json"]);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// A rename that fails keeps what was there and removes the temp file.
+    #[test]
+    fn config_safe_failed_write_cleans_up() {
+        let d = temp_dir("failed");
+        // A non-empty folder as destination lets the write succeed and the rename fail.
+        let p = d.join("config.json");
+        std::fs::create_dir(&p).unwrap();
+        std::fs::write(p.join("keep"), "old").unwrap();
+        assert!(write_atomic(&p, b"new").is_err());
+        assert_eq!(std::fs::read(p.join("keep")).unwrap(), b"old");
+        assert_eq!(names(&d), ["config.json"]);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Unparsable bytes, including non-UTF-8, reach .bad before a save replaces them.
+    #[test]
+    fn config_safe_invalid_is_preserved() {
+        let d = temp_dir("invalid");
+        let p = d.join("config.json");
+        let broken = b"{ \"fps_cap\": 45, \xff";
+        std::fs::write(&p, broken).unwrap();
+        assert_eq!(load_from(&p), Config::default());
+        assert_eq!(std::fs::read(d.join("config.json.bad")).unwrap(), broken);
+        // Saving without a preceding load must preserve the file as well.
+        std::fs::write(&p, "typo").unwrap();
+        save_to(&Config::default(), &p).unwrap();
+        assert_eq!(std::fs::read(d.join("config.json.bad")).unwrap(), b"typo");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// If the copy cannot be made, the save fails and the old bytes stay.
+    #[test]
+    fn config_safe_failed_backup_blocks_save() {
+        let d = temp_dir("nobackup");
+        let p = d.join("config.json");
+        std::fs::write(&p, "typo").unwrap();
+        // A folder occupying the backup name makes the copy fail.
+        std::fs::create_dir(d.join("config.json.bad")).unwrap();
+        assert!(save_to(&Config::default(), &p).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"typo");
+        assert_eq!(names(&d), ["config.json", "config.json.bad"]);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// First run: defaults, and nothing is created.
+    #[test]
+    fn config_safe_missing_has_no_backup() {
+        let d = temp_dir("missing");
+        assert_eq!(load_from(&d.join("config.json")), Config::default());
+        assert!(names(&d).is_empty());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// The link stays a link and its target receives the data, even before it exists.
+    #[cfg(unix)]
+    #[test]
+    fn config_safe_symlink_survives() {
+        let d = temp_dir("symlink");
+        let link = d.join("config.json");
+        std::os::unix::fs::symlink("real.json", &link).unwrap();
+        for fps_cap in [30, 60] {
+            let c = Config {
+                fps_cap,
+                ..Config::default()
+            };
+            save_to(&c, &link).unwrap();
+            assert_eq!(load_from(&d.join("real.json")), c);
+        }
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(names(&d), ["config.json", "real.json"]);
+        std::fs::remove_dir_all(d).unwrap();
     }
 }
