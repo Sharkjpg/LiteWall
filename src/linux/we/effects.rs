@@ -629,7 +629,9 @@ impl EffectStack {
         let (dst, srv) = self
             .screen_copies
             .get_or_try_insert((w, h, fmt as i32), || {
-                gfx.render_texture(w, h, fmt).map(|(_, rtv, srv)| (rtv, srv))
+                // Allocate only on a cache miss; keep the render and sampling views, not the first tuple item.
+                gfx.render_texture(w, h, fmt)
+                    .map(|(_, rtv, srv)| (rtv, srv))
             })
             .ok()?;
         gfx.copy_rt(dst, t.rtv);

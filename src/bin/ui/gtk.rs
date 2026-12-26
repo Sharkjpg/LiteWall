@@ -7,8 +7,10 @@ use super::library;
 use gtk4::{self as gtk, gdk, glib, pango, prelude::*};
 use litewall::{
     compat::Grade,
+    // `Config` supplies saved settings and playlists; `Playlist` is the type of each editor draft.
     config::{Config, Playlist},
-    daemon, ipc,
+    daemon,
+    ipc,
     search::{self, Filter, Sort},
 };
 use serde_json::{json, Value};
@@ -1154,6 +1156,7 @@ impl App {
                 }
                 self.buttons();
             }
+            // Battery reply: free the controls, then show the confirmed checkbox value and its message.
             Event::Battery(on, reply) => {
                 self.busy = false;
                 let (checked, message) = battery_toggle(on, reply);
