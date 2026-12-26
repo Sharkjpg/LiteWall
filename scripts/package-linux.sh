@@ -19,6 +19,7 @@ strip "$stage/$name/litewall" "$stage/$name/litewalld" "$stage/$name/litewall-ui
 cp dist/linux/install.sh dist/linux/litewalld.service dist/linux/litewalld.desktop \
    dist/linux/litewall.desktop \
    dist/linux/QUICKSTART.txt "$stage/$name/"
+cp -r dist/linux/completions "$stage/$name/" # install.sh copies these to the user's shell folders
 tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
 
 # .deb (system-wide; the daemon still runs per user)
@@ -34,6 +35,10 @@ sed 's|^Exec=.*|Exec=/usr/bin/litewalld|' dist/linux/litewalld.desktop \
 sed 's|^ExecStart=.*|ExecStart=/usr/bin/litewalld|' dist/linux/litewalld.service \
     > "$deb/usr/lib/systemd/user/litewalld.service"
 cp dist/linux/QUICKSTART.txt "$deb/usr/share/doc/litewall/"
+# The .deb has no install.sh, so its completions go to the system-wide folders.
+install -Dm 644 dist/linux/completions/litewall.fish "$deb/usr/share/fish/vendor_completions.d/litewall.fish"
+install -Dm 644 dist/linux/completions/litewall.bash "$deb/usr/share/bash-completion/completions/litewall"
+install -Dm 644 dist/linux/completions/_litewall "$deb/usr/share/zsh/vendor-completions/_litewall"
 cat > "$deb/DEBIAN/control" <<CTL
 Package: litewall
 Version: $ver

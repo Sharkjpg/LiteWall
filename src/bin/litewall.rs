@@ -774,4 +774,33 @@ mod tests {
             assert!(battery_reply(Err(unclear.into()), || panic!("wrote config")).is_err());
         }
     }
+
+    #[test]
+    // Each shell must offer exactly the commands in the Linux help, plus `help` itself.
+    fn completions_cover_commands() {
+        use std::collections::BTreeSet;
+        // "  litewall a <x> | b   text" gives a and b; words starting with "-" are flags.
+        let mut commands: BTreeSet<&str> = (USAGE.lines())
+            .filter_map(|l| l.strip_prefix("  litewall "))
+            .flat_map(|l| l.split("  ").next().unwrap().split(" | "))
+            .filter_map(|part| part.split(' ').next().filter(|w| !w.starts_with('-')))
+            .collect();
+        // The help text has no line for `help` itself, but the completions offer it, so add it here.
+        commands.insert("help");
+        let fish = include_str!("../../dist/linux/completions/litewall.fish");
+        let bash = include_str!("../../dist/linux/completions/litewall.bash");
+        let zsh = include_str!("../../dist/linux/completions/_litewall");
+        // Only the text between these marks is offered as a command, not comments or arguments.
+        for (file, open, close) in [
+            (fish, "\nset -l commands ", '\n'),
+            (bash, "\n    *:1) words=\"", '"'),
+            (zsh, "\n_arguments -C '1:command:(", ')'),
+        ] {
+            // Cut out the words between the marks; a missing opening mark fails the test and names it.
+            let (_, rest) = file.split_once(open).expect(open);
+            let list = rest.split(close).next().unwrap();
+            let offered: BTreeSet<&str> = list.split_whitespace().collect();
+            assert_eq!(offered, commands, "after {open}");
+        }
+    }
 }
