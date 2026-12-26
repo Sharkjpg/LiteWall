@@ -680,9 +680,11 @@ impl Daemon {
                 s.dirty = false;
             }
         }
+        // Report whether there is a window to draw into, so callers can skip this surface if not.
         s.output.is_some()
     }
 
+    // Draw the surface's current wallpaper frame (black if it has none) and present it, creating the window first if needed.
     fn render_surface(&mut self, i: usize, now: Instant) {
         // Nothing to draw into until the window exists.
         if !self.ensure_output(i, now) {
