@@ -357,6 +357,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 println!("pause on battery: {set} (on battery now: {now})");
                 return Ok(0);
             };
+            // Ask a running daemon first: it keeps its own config copy and applies the change live.
             let sent = litewall::ipc::request(&json!({"cmd": "battery", "on": on}));
             let edit = || daemon::set_battery(&mut Config::load(), on, Config::save);
             Ok(print_resp(&battery_reply(sent, edit)?))
@@ -638,6 +639,7 @@ fn run(args: &[String]) -> Result<i32, String> {
 
 /// The arguments after `litewall battery`: on/off, `None` to show the state, else a usage error.
 #[cfg(target_os = "linux")]
+// Matches the whole argument list, so extra words are refused rather than silently ignored.
 fn parse_battery(words: &[String]) -> Result<Option<bool>, String> {
     match words {
         [] => Ok(None),
@@ -650,6 +652,7 @@ fn parse_battery(words: &[String]) -> Result<Option<bool>, String> {
 
 /// The daemon's reply, or that of `edit` (change the config file directly) if no daemon runs.
 #[cfg(target_os = "linux")]
+// `edit` is a closure so the config is only touched once the daemon is known to be absent.
 fn battery_reply(sent: std::io::Result<Value>, edit: impl Fn() -> Value) -> Result<Value, String> {
     use std::io::ErrorKind::{ConnectionRefused, NotFound};
     sent.or_else(|e| match e.kind() {
@@ -779,6 +782,7 @@ mod tests {
         for absent in [NotFound, ConnectionRefused] {
             assert_eq!(battery_reply(Err(absent.into()), || json!(1)), Ok(json!(1)));
         }
+        // A daemon may be alive in these cases: expect an error and no call to the edit closure.
         for unclear in [WouldBlock, InvalidData, BrokenPipe, PermissionDenied] {
             assert!(battery_reply(Err(unclear.into()), || panic!("wrote config")).is_err());
         }

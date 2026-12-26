@@ -1128,6 +1128,7 @@ impl Daemon {
                 Err(e) => fail(e),
             },
             "web" => fail(crate::web::UNSUPPORTED),
+            // Sent by `litewall battery on|off`: saves the setting; the next `step` applies it.
             "battery" => match req["on"].as_bool() {
                 Some(on) => set_battery(&mut self.cfg, on, Config::save),
                 // A malformed request must not count as "off".
