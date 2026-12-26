@@ -639,7 +639,6 @@ fn run(args: &[String]) -> Result<i32, String> {
 
 /// The arguments after `litewall battery`: on/off, `None` to show the state, else a usage error.
 #[cfg(target_os = "linux")]
-// Matches the whole argument list, so extra words are refused rather than silently ignored.
 fn parse_battery(words: &[String]) -> Result<Option<bool>, String> {
     match words {
         [] => Ok(None),
@@ -652,7 +651,6 @@ fn parse_battery(words: &[String]) -> Result<Option<bool>, String> {
 
 /// The daemon's reply, or that of `edit` (change the config file directly) if no daemon runs.
 #[cfg(target_os = "linux")]
-// `edit` is a closure so the config is only touched once the daemon is known to be absent.
 fn battery_reply(sent: std::io::Result<Value>, edit: impl Fn() -> Value) -> Result<Value, String> {
     use std::io::ErrorKind::{ConnectionRefused, NotFound};
     sent.or_else(|e| match e.kind() {
