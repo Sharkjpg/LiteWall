@@ -74,6 +74,11 @@ Since v0.5.0 the daemon, the CLI and the `litewall-ui` browser also run on Linux
   current workspace only). Wayland uses wlr-foreign-toplevel, which only reports the
   focused maximized/fullscreen window. No session-lock pause and no cursor parallax on
   Wayland. Web wallpapers are not available on Linux.
+* **Pause on battery** (opt-in, Linux only): set `"pause_on_battery": true` in
+  `~/.config/litewall/config.json` (default `false`), then run `litewall reload`. Wallpapers
+  pause while a system battery is discharging with no mains or USB power, and resume when
+  plugged in; a manual pause stays. `litewall resume` does not override it. A wallpaper that
+  is not on screen yet plays until its first frame is drawn. Windows ignores the setting.
 * **Browser**: `litewall-ui` is a GTK 4 window laid out like the Win32 one: the 5-wide
   gallery with compatibility dots and playlist numbers, search and tag filters, the
   playlist editor, preview, display, fit, scene FPS, pause, clear, close after applying,

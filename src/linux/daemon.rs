@@ -18,6 +18,7 @@ use crate::tray::{Event, Tray};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::os::fd::RawFd;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -62,9 +63,72 @@ const OCC_POLL_ACTIVE: Duration = Duration::from_millis(250);
 const OCC_POLL_IDLE: Duration = Duration::from_millis(500);
 /// Release decoders after content has been paused this long.
 const TRIM_AFTER: Duration = Duration::from_millis(250);
+/// Where the kernel lists power supplies, and how rarely it is read.
+const POWER_SUPPLY_DIR: &str = "/sys/class/power_supply";
+const BATTERY_POLL: Duration = Duration::from_secs(5);
+
+/// Whether the machine runs on battery according to the supplies listed in `dir`: a system
+/// battery is discharging and no system Mains/USB supply is online. Anything missing or
+/// unreadable counts as "not on battery", so a desktop never pauses by mistake.
+fn on_battery(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut discharging = false;
+    for supply in entries.flatten().map(|e| e.path()) {
+        // One sysfs attribute, without its trailing newline ("" if it cannot be read).
+        let attr = |name: &str| {
+            std::fs::read_to_string(supply.join(name))
+                .map(|s| s.trim().to_owned())
+                .unwrap_or_default()
+        };
+        // Mice, headsets and the like have batteries that say nothing about this machine.
+        if attr("scope") == "Device" {
+            continue;
+        }
+        match attr("type").as_str() {
+            "Battery" => discharging |= attr("status") == "Discharging",
+            // External power wins, even if a battery still reports discharging.
+            "Mains" | "USB" if attr("online") == "1" => return false,
+            _ => {}
+        }
+    }
+    discharging
+}
+
+/// The battery pause reason, kept apart from the manual pause and occlusion so that
+/// plugging in only lifts what unplugging caused.
+#[derive(Default)]
+struct BatteryPause {
+    active: bool,
+    /// Earliest next read of the supplies (`None` = read at the next chance).
+    next_poll: Option<Instant>,
+}
+
+impl BatteryPause {
+    /// Refresh `active`, at most once per `BATTERY_POLL`. Returns true when it changed.
+    fn poll(&mut self, enabled: bool, dir: &Path, now: Instant) -> bool {
+        let was = self.active;
+        if !enabled {
+            // Setting off: never touch `dir`, and drop a pause left over from before.
+            *self = Self::default();
+        } else if self.next_poll.is_none_or(|t| now >= t) {
+            self.next_poll = Some(now + BATTERY_POLL);
+            self.active = on_battery(dir);
+        }
+        was != self.active
+    }
+
+    /// Whether everything is paused: by the user, by the battery, or both.
+    fn or_manual(&self, user_paused: bool) -> bool {
+        user_paused || self.active
+    }
+}
 
 /// A window on screen plus the offscreen frame it shows.
 struct Output {
+    /// Key of the wallpaper whose frame this output holds (`None` until one is drawn).
+    shown: Option<String>,
     ds: DSurface,
     egl: khronos_egl::Surface,
     frame: Rtv,
@@ -114,6 +178,7 @@ pub struct Daemon {
     cfg: Config,
     tray: Tray,
     user_paused: bool,
+    battery: BatteryPause,
     ipc_rx: Receiver<(Value, Sender<Value>)>,
     wake_r: RawFd,
     next_occ_poll: Instant,
@@ -259,6 +324,7 @@ impl Daemon {
             cfg,
             tray,
             user_paused,
+            battery: BatteryPause::default(),
             ipc_rx: rx,
             wake_r: fds[0],
             next_occ_poll: now,
@@ -447,13 +513,21 @@ impl Daemon {
 
     /// Decide for each slot whether it should be decoding.
     fn update_play_states(&mut self, now: Instant) {
-        let global_pause = self.user_paused;
+        let global_pause = self.battery.or_manual(self.user_paused);
         for (key, slot) in self.slots.iter_mut() {
             let visible = self
                 .surfaces
                 .iter()
                 .any(|s| s.key.as_deref() == Some(key) && s.covered.is_none());
-            let want = !global_pause && visible;
+            // On battery only: a wallpaper some visible output has no frame of yet (daemon
+            // start, new wallpaper, resize) plays until it is drawn, instead of freezing blank.
+            let first_frame = !self.user_paused
+                && self.surfaces.iter().any(|s| {
+                    s.key.as_deref() == Some(key)
+                        && s.covered.is_none()
+                        && s.output.as_ref().and_then(|o| o.shown.as_ref()) != Some(key)
+                });
+            let want = visible && (!global_pause || first_frame);
             if want != slot.playing {
                 slot.content.set_playing(want, now);
                 slot.playing = want;
@@ -550,7 +624,12 @@ impl Daemon {
         );
         s.w = ds.w;
         s.h = ds.h;
-        s.output = Some(Output { ds, egl, frame });
+        s.output = Some(Output {
+            shown: None,
+            ds,
+            egl,
+            frame,
+        });
         Ok(())
     }
 
@@ -588,6 +667,10 @@ impl Daemon {
                 ],
             };
             slot.content.draw(&self.gfx, &t);
+            // Remember what this output now holds (see `update_play_states`).
+            if let Some(o) = s.output.as_mut() {
+                o.shown = s.key.clone();
+            }
         }
         self.present(i, now);
     }
@@ -1123,6 +1206,8 @@ impl Daemon {
                             let s = &mut self.surfaces[i];
                             let o = s.output.as_mut().unwrap();
                             o.frame = rtv;
+                            // The new frame texture is empty until drawn again.
+                            o.shown = None;
                             o.ds.w = w;
                             o.ds.h = h;
                             s.w = w;
@@ -1161,7 +1246,14 @@ impl Daemon {
     /// One iteration of work. Returns the next instant we must wake up at.
     fn step(&mut self) -> Instant {
         let now = Instant::now();
-        let rotating = !self.user_paused;
+        // Unplugging or plugging in goes through the same pause path as a manual pause.
+        let dir = Path::new(POWER_SUPPLY_DIR);
+        if self.battery.poll(self.cfg.pause_on_battery, dir, now) {
+            crate::info!("on battery: {}", self.battery.active);
+            self.update_play_states(now);
+        }
+        // Playlists hold still under either pause.
+        let rotating = !self.battery.or_manual(self.user_paused);
         if rotating
             && self
                 .surfaces
@@ -1259,6 +1351,11 @@ impl Daemon {
                 // Paused or covered: put the last frame back without drawing a new one.
                 self.present(i, now);
             }
+        }
+
+        // First frames drawn above while on battery can be frozen now.
+        if self.battery.active {
+            self.update_play_states(now);
         }
 
         // Release decoders of content that has been paused for a while.
@@ -1406,5 +1503,109 @@ impl Drop for Daemon {
             close(self.wake_r);
         }
         let _ = std::fs::remove_file(crate::ipc::pipe_name());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A throwaway power_supply folder, removed on drop.
+    struct Fake(std::path::PathBuf);
+    impl Fake {
+        /// Create it empty; `name` keeps parallel tests apart.
+        fn new(name: &str) -> Fake {
+            let dir = format!("litewall-battery-{}-{name}", std::process::id());
+            let dir = std::env::temp_dir().join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Fake(dir)
+        }
+        /// Add or update one supply from (attribute, value) pairs.
+        fn supply(&self, name: &str, attrs: &[(&str, &str)]) {
+            let dir = self.0.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            for (file, value) in attrs {
+                std::fs::write(dir.join(file), format!("{value}\n")).unwrap();
+            }
+        }
+        /// A laptop's own battery, discharging.
+        fn discharging(name: &str) -> Fake {
+            let f = Fake::new(name);
+            f.supply("BAT0", &[("type", "Battery"), ("status", "Discharging")]);
+            f
+        }
+    }
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn battery_discharging() {
+        let f = Fake::discharging("discharging");
+        f.supply("AC", &[("type", "Mains"), ("online", "0")]);
+        assert!(on_battery(&f.0));
+    }
+
+    #[test]
+    fn battery_external_power_online() {
+        for kind in ["Mains", "USB"] {
+            let f = Fake::discharging(kind);
+            f.supply("AC", &[("type", kind), ("online", "1")]);
+            assert!(!on_battery(&f.0), "{kind}");
+        }
+    }
+
+    #[test]
+    fn battery_absent() {
+        let f = Fake::new("absent");
+        f.supply("AC", &[("type", "Mains"), ("online", "0")]);
+        assert!(!on_battery(&f.0));
+    }
+
+    #[test]
+    fn battery_wireless_mouse_only() {
+        let f = Fake::new("mouse");
+        let mouse = [
+            ("type", "Battery"),
+            ("status", "Discharging"),
+            ("scope", "Device"),
+        ];
+        f.supply("hidpp_battery_0", &mouse);
+        assert!(!on_battery(&f.0));
+    }
+
+    #[test]
+    fn battery_missing_folder_or_files() {
+        let f = Fake::new("missing");
+        assert!(!on_battery(&f.0.join("nope")));
+        f.supply("BAT0", &[]);
+        assert!(!on_battery(&f.0));
+    }
+
+    #[test]
+    fn battery_manual_pause_survives_plugging_in() {
+        let f = Fake::discharging("manual");
+        let (mut b, now) = (BatteryPause::default(), Instant::now());
+        assert!(b.poll(true, &f.0, now) && b.or_manual(false));
+        f.supply("BAT0", &[("status", "Charging")]);
+        assert!(b.poll(true, &f.0, now + BATTERY_POLL));
+        assert!(b.or_manual(true) && !b.or_manual(false));
+    }
+
+    #[test]
+    fn battery_poll_is_throttled_and_off_by_default() {
+        let f = Fake::discharging("throttle");
+        let (mut b, now) = (BatteryPause::default(), Instant::now());
+        let enabled = serde_json::from_str::<Config>("{}")
+            .unwrap()
+            .pause_on_battery;
+        assert!(!b.poll(enabled, &f.0, now) && !b.active);
+        assert!(b.poll(true, &f.0, now));
+        f.supply("BAT0", &[("status", "Full")]);
+        assert!(!b.poll(true, &f.0, now + BATTERY_POLL / 2) && b.active);
+        // Turning the setting off lifts the battery pause at once.
+        assert!(b.poll(false, &f.0, now) && !b.active);
     }
 }
