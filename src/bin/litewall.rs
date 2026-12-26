@@ -784,6 +784,7 @@ mod tests {
             .filter_map(|part| part.split(' ').next().filter(|w| !w.starts_with('-')))
             .collect();
         assert!(commands.contains(&"stop") && commands.contains(&"battery"));
+        // The files are embedded at compile time, so a moved or deleted one breaks the test build.
         for file in [
             include_str!("../../dist/linux/completions/litewall.fish"),
             include_str!("../../dist/linux/completions/litewall.bash"),

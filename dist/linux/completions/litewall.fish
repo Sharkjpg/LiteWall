@@ -22,6 +22,7 @@ for pair in 'playlist random' {status,search,presets,compat}' json' 'search face
     set -l p (string split ' ' $pair)
     complete -c litewall -n "__litewall_at $p[1] -ge 2" -l $p[2]
 end
+# These smoke flags need a free-form value: -x requires one and offers no file names.
 for flag in count ids settle
     complete -c litewall -n '__litewall_at smoke -ge 2' -l $flag -x
 end
