@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+// `io` supplies the save/load error types; `Write` provides `write_all` for the temp file.
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -207,12 +208,14 @@ impl Config {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
+        // Save through the guarded helper, so an unreadable old file is never lost.
         save_to(self, &config_path())
     }
 }
 
 /// Reads the config at `p`; falls back to defaults, preserving a file that does not parse.
 fn load_from(p: &Path) -> Config {
+    // A missing or preserved-but-unparsable file is `Ok(None)`; `Err` means it could not be preserved.
     match read_config(p) {
         // Parsed, or no file yet (first run): nothing needs to be preserved.
         Ok(found) => found.unwrap_or_default(),
@@ -373,6 +376,7 @@ mod tests {
 
     /// A saved config loads back unchanged and no temp file remains.
     #[test]
+    // Saves twice to one path, then compares the loaded value and the folder listing.
     fn config_safe_round_trip() {
         let d = temp_dir("roundtrip");
         let p = d.join("config.json");
@@ -390,6 +394,7 @@ mod tests {
 
     /// A rename that fails keeps what was there and removes the temp file.
     #[test]
+    // Calls `write_atomic` directly to force the failure at the rename step.
     fn config_safe_failed_write_cleans_up() {
         let d = temp_dir("failed");
         // A non-empty folder as destination lets the write succeed and the rename fail.
@@ -404,6 +409,7 @@ mod tests {
 
     /// Unparsable bytes, including non-UTF-8, reach .bad before a save replaces them.
     #[test]
+    // Covers both entry points: first a load, then a save of a broken file.
     fn config_safe_invalid_is_preserved() {
         let d = temp_dir("invalid");
         let p = d.join("config.json");
@@ -420,6 +426,7 @@ mod tests {
 
     /// If the copy cannot be made, the save fails and the old bytes stay.
     #[test]
+    // Blocks the `.bad` copy, then checks that the save returns an error.
     fn config_safe_failed_backup_blocks_save() {
         let d = temp_dir("nobackup");
         let p = d.join("config.json");
@@ -434,6 +441,7 @@ mod tests {
 
     /// First run: defaults, and nothing is created.
     #[test]
+    // Loads from an empty folder and checks that it stays empty.
     fn config_safe_missing_has_no_backup() {
         let d = temp_dir("missing");
         assert_eq!(load_from(&d.join("config.json")), Config::default());
@@ -444,10 +452,12 @@ mod tests {
     /// The link stays a link and its target receives the data, even before it exists.
     #[cfg(unix)]
     #[test]
+    // Saves through a relative link whose target does not exist yet.
     fn config_safe_symlink_survives() {
         let d = temp_dir("symlink");
         let link = d.join("config.json");
         std::os::unix::fs::symlink("real.json", &link).unwrap();
+        // Two values: the first save creates the target, the second replaces it.
         for fps_cap in [30, 60] {
             let c = Config {
                 fps_cap,
