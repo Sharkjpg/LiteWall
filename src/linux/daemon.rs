@@ -621,7 +621,10 @@ impl Daemon {
         let visual = self.gfx.native_visual_id();
         let s = &mut self.surfaces[i];
         let ds = self.desktop.create_surface(&s.mon, visual)?;
-        let egl = match self.gfx.create_window_surface(ds.native_window) {
+        // SAFETY: `ds` was just created by the desktop backend and is not destroyed before this call returns.
+        let created = unsafe { self.gfx.create_window_surface(ds.native_window) };
+        // Without an EGL surface the new window is useless: remove it and report why.
+        let egl = match created {
             Ok(e) => e,
             Err(e) => {
                 self.desktop.destroy_surface(ds.id);
