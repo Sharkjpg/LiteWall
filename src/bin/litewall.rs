@@ -39,6 +39,7 @@ const USAGE: &str = "LiteWall - native live wallpaper engine
 
 USAGE:
   litewall set <monitor> <path|folder|workshop:ID> [--fit cover|contain|stretch]
+  litewall random [monitor]        set a random green-graded wallpaper (default: all)
   litewall clear <monitor>
   litewall playlist <monitor> <seconds> <wallpaper>... [--random] | playlist <monitor> stop
   litewall pause | resume | toggle
@@ -234,6 +235,48 @@ fn run(args: &[String]) -> Result<i32, String> {
                 json!({"cmd": "clear", "monitor": monitor}),
                 false,
             )?))
+        }
+        #[cfg(target_os = "linux")]
+        "random" => {
+            // Raw arguments, so flags and extra words fail before any IPC.
+            let sel = parse_random(&args[1..])?;
+            let cfg = litewall::config::Config::load();
+            let cache = litewall::compat::Cache::load();
+            // Same items and cached grades as `compat --json`; nothing is graded here.
+            let library: Vec<Value> = (litewall::compat::items(&cfg).iter())
+                .map(|i| json!({"title": i.title, "type": i.kind, "spec": i.spec, "grade": cache.verdict(i).grade.as_str()}))
+                .collect();
+            let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
+            // With nothing green this fails here, before the daemon is started or asked anything.
+            pick_random(&library, cfg.web_wallpapers, &[], seed).ok_or("no green; run compat")?;
+            // Autostart as `set` does. An unknown selector matches no monitor here: `set` rejects it.
+            let status = send(json!({"cmd": "status"}), true)?;
+            let monitors = status["monitors"].as_array().into_iter().flatten();
+            let shown: Vec<&str> = (monitors.enumerate())
+                .filter(|(i, m)| {
+                    matches!(sel, "all" | "*")
+                        || sel == (i + 1).to_string()
+                        || sel.eq_ignore_ascii_case("primary") && m["primary"] == true
+                        || sel.eq_ignore_ascii_case(m["device"].as_str().unwrap_or(""))
+                })
+                .map(|(_, m)| m["wallpaper"].as_str().unwrap_or(""))
+                .collect();
+            let hit =
+                pick_random(&library, cfg.web_wallpapers, &shown, seed).ok_or("none green")?;
+            let title = hit["title"].as_str().unwrap_or("?");
+            let spec = hit["spec"].as_str().unwrap_or("");
+            // Every target already shows it (the only candidate): leave the desktop alone.
+            if !shown.is_empty() && shown.iter().all(|s| same_wallpaper(s, spec)) {
+                println!("keeping {title}: it is the only green wallpaper");
+                return Ok(0);
+            }
+            // Report the daemon's reply as `set` does, then the chosen title on success.
+            let set = json!({"cmd": "set", "monitor": sel, "path": spec});
+            let code = print_resp(&send(set, true)?);
+            if code == 0 {
+                println!("{title}");
+            }
+            Ok(code)
         }
         "playlist" => {
             // litewall playlist <monitor> stop
@@ -663,6 +706,42 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
 }
 
+/// The selector of `litewall random [monitor]`, "all" by default; blanks and flags are errors.
+#[cfg(target_os = "linux")]
+fn parse_random(words: &[String]) -> Result<&str, String> {
+    match words {
+        [cmd] if cmd == "random" => Ok("all"),
+        [cmd, m] if cmd == "random" && !m.trim().is_empty() && !m.starts_with('-') => Ok(m.trim()),
+        _ => Err("usage: litewall random [monitor]".into()),
+    }
+}
+
+/// Whether an assigned folder, file or `workshop:ID` (folder named ID) is the entry `spec`.
+#[cfg(target_os = "linux")]
+fn same_wallpaper(assigned: &str, spec: &str) -> bool {
+    let tail = assigned.strip_prefix("workshop:").unwrap_or(assigned);
+    // Every path ends with the empty one, so a monitor showing nothing needs the first test.
+    !tail.is_empty() && Path::new(spec).ends_with(tail)
+}
+
+/// Pick a green entry by `seed`, avoiding those shown `now` unless nothing else is; `None` if none.
+#[cfg(target_os = "linux")]
+fn pick_random<'a>(list: &'a [Value], web: bool, now: &[&str], seed: u128) -> Option<&'a Value> {
+    // Web entries count only with the opt-in on.
+    let mut pool: Vec<&Value> = (list.iter())
+        .filter(|c| c["grade"] == "green" && (web || c["type"] != "web"))
+        .collect();
+    let shown = |c: &Value| {
+        let spec = c["spec"].as_str().unwrap_or("");
+        now.iter().any(|s| same_wallpaper(s, spec))
+    };
+    // Drop what is on screen only if something else remains.
+    if pool.iter().any(|c| !shown(c)) {
+        pool.retain(|c| !shown(c));
+    }
+    (seed.checked_rem(pool.len() as u128)).map(|i| pool[i as usize])
+}
+
 /// Require an explicit target for clear. The daemon resolves monitor names and indices.
 fn parse_clear(words: &[String]) -> Result<&str, String> {
     // Matching the entire command also rejects flags before clear.
@@ -850,6 +929,35 @@ mod tests {
         // A daemon may be alive in these cases: expect an error and no call to the edit closure.
         for unclear in [WouldBlock, InvalidData, BrokenPipe, PermissionDenied] {
             assert!(battery_reply(Err(unclear.into()), || panic!("wrote config")).is_err());
+        }
+    }
+
+    #[test]
+    // Only green entries, no web while it is off, never the current one if another exists.
+    fn random_picks_only_allowed_entries() {
+        let list = [
+            json!({"grade": "yellow", "type": "video", "spec": "/w/1"}),
+            json!({"grade": "green", "type": "web", "spec": "/w/2"}),
+            json!({"grade": "green", "type": "video", "spec": "/w/3"}),
+            json!({"grade": "green", "type": "scene", "spec": "/w/4"}),
+        ];
+        let pick = |list, web, now, seed| pick_random(list, web, &[now], seed);
+        for (seed, now) in [(0, "/w/3"), (1, "/w/3/"), (2, "workshop:3")] {
+            assert_eq!(pick(&list[..], false, now, seed).unwrap()["spec"], "/w/4");
+        }
+        assert_eq!(pick(&list[..], true, "", 0).unwrap()["spec"], "/w/2");
+        // A single candidate is returned even while shown; no candidate is an error.
+        assert_eq!(pick(&list[2..3], false, "/w/3", 5).unwrap()["spec"], "/w/3");
+        assert!(pick(&list[..2], false, "", 5).is_none() && pick(&[], true, "", 0).is_none());
+    }
+
+    #[test]
+    // One optional monitor; flags, blanks and extra words are usage errors.
+    fn random_rejects_extra_and_flag_arguments() {
+        let words = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(parse_random(&words("random")).is_ok());
+        for bad in ["random ", "random -h", "random 1 2", "--json random"] {
+            assert!(parse_random(&words(bad)).is_err(), "{bad}");
         }
     }
 
