@@ -22,6 +22,7 @@ Register-ArgumentCompleter -Native -CommandName litewall, litewall.exe -ScriptBl
         set      = '--fit'
         playlist = '--fit --random'
         list     = '--json'
+        # `status` can print its report as JSON instead of text.
         status   = '--json'
         search   = '--facets --json'
         presets  = '--type --json'

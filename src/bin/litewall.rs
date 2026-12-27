@@ -897,6 +897,7 @@ mod completions_tests {
             parse_completions(&words)
         };
         assert_eq!(parse("completions powershell"), Ok(POWERSHELL_COMPLETIONS));
+        // Every other shape must return the usage line, never the script.
         for bad in [
             "completions",
             "completions fish",
