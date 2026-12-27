@@ -40,6 +40,11 @@ Quick start (open a terminal in this folder)
   litewall web on                           allow web wallpapers (opt-in, uses WebView2)
   litewall compat                           grade every wallpaper green / yellow / red
 
+PowerShell tab completion
+  Add this line to your PowerShell profile (the file named by $PROFILE), then open a new window:
+    litewall completions powershell | Out-String | Invoke-Expression
+  The line needs this folder on your PATH, so that `litewall` is found from any folder.
+
 `set` starts the daemon automatically. Your choices are remembered
 (%APPDATA%\LiteWall\config.json) and restored the next time litewalld.exe starts.
 Start with Windows launches litewalld.exe at sign-in for your account. The change takes

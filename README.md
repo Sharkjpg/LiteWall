@@ -218,6 +218,17 @@ the normal Windows wallpaper.
 Environment overrides (for tests / side-by-side instances): `LITEWALL_CONFIG`,
 `LITEWALL_LOG`, `LITEWALL_PIPE`.
 
+### PowerShell tab completion (Windows)
+
+Add this line to your PowerShell profile (the file named by `$PROFILE`), then open a new window:
+
+```powershell
+litewall completions powershell | Out-String | Invoke-Expression
+```
+
+The folder containing `litewall.exe` must be on your `PATH`. The command only prints the script, so
+the daemon does not need to be running.
+
 ## Verify
 
 ```
