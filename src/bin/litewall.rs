@@ -712,6 +712,7 @@ fn run(args: &[String]) -> Result<i32, String> {
 
 /// `litewall random [monitor] [--type T]`: the trimmed selector ("all" by default) and the type.
 #[cfg(target_os = "linux")]
+// Parses by hand so that `--type` is accepted on either side of the monitor.
 fn parse_random(words: &[String]) -> Result<(&str, Option<&str>), String> {
     // One usage line for every mistake, so a bad `--type` always names the three values.
     let usage = || "usage: litewall random [monitor] [--type video|scene|web]".to_string();
@@ -720,6 +721,7 @@ fn parse_random(words: &[String]) -> Result<(&str, Option<&str>), String> {
         return Err(usage());
     }
     let (mut sel, mut kind) = (None, None);
+    // Walk the words one at a time, because `--type` also consumes the word after it.
     while let Some(word) = rest.next() {
         // A first `--type` takes the next word, which must be one of the three values.
         if word == "--type" && kind.is_none() {
@@ -739,6 +741,7 @@ fn parse_random(words: &[String]) -> Result<(&str, Option<&str>), String> {
 
 /// The entries of the asked type (all without one); fails when none of them can be picked.
 #[cfg(target_os = "linux")]
+// Filters before the pick, so the random choice can only land on the asked type.
 fn random_pool(mut list: Vec<Value>, kind: Option<&str>, web: bool) -> Result<Vec<Value>, String> {
     // Web stays opt-in. `web on` is Windows only so far, so the hint must say that too.
     if kind == Some("web") && !web {
@@ -1027,6 +1030,7 @@ mod tests {
         for line in ["random 2 --type web", "random --type web 2"] {
             assert_eq!(parse_random(&words(line)), Ok(("2", Some("web"))));
         }
+        // Each tail breaks one rule: no value, unknown value, repeated flag, number as the type.
         for bad in [
             "--type",
             "--type gif",
