@@ -4,8 +4,11 @@ use litewall::ipc::start_daemon;
 use serde_json::{json, Value};
 use std::path::Path;
 
+// The Windows help is also compiled into tests, so every platform can check the PowerShell script.
 #[cfg(windows)]
-const USAGE: &str = "LiteWall - native live wallpaper engine
+const USAGE: &str = WINDOWS_USAGE;
+#[cfg(any(windows, test))]
+const WINDOWS_USAGE: &str = "LiteWall - native live wallpaper engine
 
 USAGE:
   litewall set <monitor> <path|folder|workshop:ID> [--fit cover|contain|stretch]
@@ -28,6 +31,7 @@ USAGE:
   litewall compat [--missing] [--background] [--json] [--until-done]   grade every wallpaper green/yellow/red
   litewall shaders                 compile every stock WE effect, report coverage
   litewall smoke [--count N | --all | --ids a,b] [--type video|scene|preset] [--settle SECS] [--out DIR]   headless preset smoke test
+  litewall completions powershell  print PowerShell tab completion (Windows)
 
 <monitor> = 1..N (left to right), primary, all, or DISPLAYn";
 #[cfg(not(windows))]
@@ -54,8 +58,21 @@ USAGE:
   litewall compat [--missing] [--background] [--json] [--until-done]   grade every wallpaper green/yellow/red
   litewall shaders                 compile every stock WE effect, report coverage
   litewall smoke [--count N | --all | --ids a,b] [--type video|scene|preset] [--settle SECS] [--out DIR]   headless preset smoke test
+  litewall completions powershell  print PowerShell tab completion (Windows)
 
 <monitor> = 1..N (left to right), primary, all, or an output name (DP-1, HDMI-A-1, ...)";
+
+/// PowerShell completion script, embedded so printing it needs no extra file.
+const POWERSHELL_COMPLETIONS: &str = include_str!("../../dist/litewall.ps1");
+
+/// Return the script for `litewall completions <shell>`; only `powershell` is supported.
+fn parse_completions(words: &[String]) -> Result<&'static str, String> {
+    match words {
+        // The whole command must match, so flags and extra words are usage errors too.
+        [cmd, shell] if cmd == "completions" && shell == "powershell" => Ok(POWERSHELL_COMPLETIONS),
+        _ => Err("usage: litewall completions powershell".into()),
+    }
+}
 
 fn send(req: Value, autostart: bool) -> Result<Value, String> {
     if autostart {
@@ -193,6 +210,11 @@ fn run(args: &[String]) -> Result<i32, String> {
         return Ok(0);
     };
     match cmd {
+        // Only prints text: no daemon start and no IPC. Raw arguments, because `pos` drops flags.
+        "completions" => {
+            print!("{}", parse_completions(&args[1..])?);
+            Ok(0)
+        }
         "set" => {
             if pos.len() < 3 {
                 return Err(
@@ -858,5 +880,52 @@ mod tests {
             let offered: BTreeSet<&str> = list.split_whitespace().collect();
             assert_eq!(offered, commands, "after {open}");
         }
+    }
+}
+
+// Tests for the `completions` command and the PowerShell script, run on every platform.
+#[cfg(test)]
+mod completions_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    // Only `completions powershell` returns the script; missing, unknown or extra words fail.
+    fn completions_parser_accepts_only_powershell() {
+        let parse = |line: &str| {
+            let words: Vec<String> = line.split(' ').map(String::from).collect();
+            parse_completions(&words)
+        };
+        assert_eq!(parse("completions powershell"), Ok(POWERSHELL_COMPLETIONS));
+        for bad in [
+            "completions",
+            "completions fish",
+            "completions ",
+            "completions powershell extra",
+            "completions powershell --json",
+            "--json completions powershell",
+        ] {
+            assert!(parse(bad).unwrap_err().starts_with("usage:"), "{bad}");
+        }
+    }
+
+    #[test]
+    // The script must offer exactly the commands that the Windows build accepts.
+    fn completions_powershell_cover_windows_commands() {
+        // Same reading of the help lines as the Linux shell test.
+        let mut commands: BTreeSet<&str> = (WINDOWS_USAGE.lines())
+            .filter_map(|l| l.strip_prefix("  litewall "))
+            .flat_map(|l| l.split("  ").next().unwrap().split(" | "))
+            .filter_map(|part| part.split(' ').next().filter(|w| !w.starts_with('-')))
+            .collect();
+        // `help` has no help line. `plasma` has one, but its match arm is compiled only on Linux.
+        commands.insert("help");
+        commands.remove("plasma");
+        // Read only the quoted command list, not the rest of the script.
+        let (_, rest) = POWERSHELL_COMPLETIONS
+            .split_once("$commands = -split '")
+            .expect("command list");
+        let list = rest.split('\'').next().unwrap();
+        assert_eq!(list.split_whitespace().collect::<BTreeSet<_>>(), commands);
     }
 }

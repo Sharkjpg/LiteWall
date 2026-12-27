@@ -4,7 +4,7 @@ _litewall() {
     local cur=${COMP_WORDS[COMP_CWORD]} words=
     # An option's value comes first, then the word's position after the subcommand.
     case "${COMP_WORDS[1]}:${COMP_WORDS[COMP_CWORD-1]}:$COMP_CWORD" in
-    *:1) words="set clear playlist pause resume toggle list status vram reload wallpaper-dir detect search plasma battery start stop snapshot presets compat shaders smoke help" ;;
+    *:1) words="set clear playlist pause resume toggle list status vram reload wallpaper-dir detect search plasma battery start stop snapshot presets compat shaders smoke completions help" ;;
     set:--fit:* | playlist:--fit:*) words="cover contain stretch" ;;
     presets:--type:*) words="video scene web application" ;;
     smoke:--type:*) words="video scene preset" ;;
@@ -12,6 +12,7 @@ _litewall() {
     smoke:--count:* | smoke:--ids:* | smoke:--settle:*) ;; # free text
     set:*:2 | clear:*:2 | playlist:*:2 | snapshot:*:2) words="primary all" ;;
     playlist:*:3) words="stop" ;;
+    completions:*:2) words="powershell" ;;
     snapshot:*:3) compopt -o default ;;
     set:* | playlist:*) # wallpaper paths, or flags once a dash is typed
         [[ ${COMP_WORDS[1]} == set ]] && words="--fit" || words="--fit --random"
