@@ -1023,10 +1023,12 @@ mod tests {
         let mut file = wrap(b"ftyp", b"isom\0\0\0\0");
         file.extend(wrap(b"mdat", &[0u8; 100]));
         file.extend(moov);
+        // Return the assembled bytes: `ftyp`, then `mdat`, then `moov`.
         file
     }
 
     #[test]
+    // The probe reads 1280x720 from the `tkhd` of an MP4 whose `moov` follows `mdat`.
     fn mp4_header_size() {
         let dir = std::env::temp_dir().join(format!("lw-search-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1038,6 +1040,7 @@ mod tests {
 
     /// A video preset whose `file` uses a backslash still reports its dimensions.
     #[test]
+    // `preset_meta` must turn `sub\clip.mp4` into a nested path to find the video and size it.
     fn video_preset_with_backslash_file_has_size() {
         // Its own folder, so that it cannot race the cleanup in `mp4_header_size`.
         let dir = std::env::temp_dir().join(format!("lw-search-rel-{}", std::process::id()));

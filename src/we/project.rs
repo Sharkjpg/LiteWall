@@ -305,6 +305,7 @@ mod tests {
 
     /// A backslash-separated `file` and `preview` resolve to files in subfolders.
     #[test]
+    // Checks that both the entry path and the preview point inside `sub`.
     fn backslash_paths_resolve_to_nested_files() {
         // A real folder is needed: `preview` is only kept when the file exists.
         let dir = std::env::temp_dir().join(format!("litewall-rel-{}", std::process::id()));
