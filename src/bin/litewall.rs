@@ -929,4 +929,44 @@ mod completions_tests {
         let list = rest.split('\'').next().unwrap();
         assert_eq!(list.split_whitespace().collect::<BTreeSet<_>>(), commands);
     }
+
+    #[test]
+    // Flags and fixed option values in the Windows help must also be offered by the script.
+    fn completions_powershell_cover_help_flags_and_values() {
+        // Join alternative flags first, so that only " | " between two commands splits a help line.
+        let usage = WINDOWS_USAGE.replace(" | --", "|--");
+        // One help line can hold two forms; its description starts after two spaces.
+        let forms = (usage.lines())
+            .filter_map(|l| l.strip_prefix("  litewall "))
+            .flat_map(|l| l.split("  ").next().unwrap().split(" | "));
+        for form in forms {
+            let command = form.split(' ').next().unwrap();
+            // The script's `$flags` entry for this command looks like `name = '--a --b'`.
+            let flags = (POWERSHELL_COMPLETIONS.lines())
+                .filter_map(|l| l.trim().split_once('='))
+                .find(|(name, _)| name.trim_end() == command)
+                .map_or("", |(_, list)| list.trim().trim_matches('\''));
+            // Every flag written in this help form must be in that entry.
+            for word in form.split([' ', '[', ']', '|']) {
+                if word.starts_with("--") {
+                    assert!(flags.split(' ').any(|f| f == word), "{command} {word}");
+                }
+            }
+            // `[--fit a|b]` and `[--type a|b]` list the fixed values of an option.
+            for option in ["--fit", "--type"] {
+                // Forms without this option have no values to check.
+                let Some((_, rest)) = form.split_once(&format!("[{option} ")) else {
+                    continue;
+                };
+                let values = rest.split(']').next().unwrap().replace('|', " ");
+                // One script line must name the option and the command and offer exactly these values.
+                let found = POWERSHELL_COMPLETIONS.lines().any(|l| {
+                    l.contains(&format!("'{option}'"))
+                        && l.contains(&format!("'{command}'"))
+                        && l.contains(&format!("-split '{values}'"))
+                });
+                assert!(found, "{command} {option} {values}");
+            }
+        }
+    }
 }
