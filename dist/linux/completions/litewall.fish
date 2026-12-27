@@ -6,9 +6,9 @@ function __litewall_at
 end
 # No file names by default; -F below turns them on where a path is expected.
 complete -c litewall -f
-set -l commands set clear playlist pause resume toggle list status vram reload wallpaper-dir detect search plasma battery start stop snapshot presets compat shaders smoke completions help
+set -l commands set random clear playlist pause resume toggle list status vram reload wallpaper-dir detect search plasma battery start stop snapshot presets compat shaders smoke completions help
 complete -c litewall -n __fish_use_subcommand -a "$commands"
-for cmd in set clear playlist snapshot; complete -c litewall -n "__litewall_at $cmd -eq 2" -a 'primary all'; end
+for cmd in set random clear playlist snapshot; complete -c litewall -n "__litewall_at $cmd -eq 2" -a 'primary all'; end
 complete -c litewall -n '__litewall_at playlist -eq 3' -a stop
 complete -c litewall -n '__litewall_at completions -eq 2' -a powershell
 complete -c litewall -n '__litewall_at set -ge 3; or __litewall_at playlist -ge 4; or __litewall_at snapshot -eq 3' -F

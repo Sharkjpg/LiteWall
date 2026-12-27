@@ -3,10 +3,10 @@
 local context state line; typeset -A opt_args
 local -a fit=('--fit[scaling]:fit:(cover contain stretch)') mon=('1:monitor:(primary all)')
 # `*::` narrows $words to the subcommand and its arguments for the case below.
-_arguments -C '1:command:(set clear playlist pause resume toggle list status vram reload wallpaper-dir detect search plasma battery start stop snapshot presets compat shaders smoke completions help)' '*::argument:->args' && return
+_arguments -C '1:command:(set random clear playlist pause resume toggle list status vram reload wallpaper-dir detect search plasma battery start stop snapshot presets compat shaders smoke completions help)' '*::argument:->args' && return
 case $state:$words[1] in
 args:set) _arguments $fit $mon '2:wallpaper:_files' ;;
-args:clear) _arguments $mon ;;
+args:clear | args:random) _arguments $mon ;;
 args:playlist) _arguments $fit --random $mon '2:seconds or stop:(stop)' '*:wallpaper:_files' ;;
 args:snapshot) _arguments $mon '2:output image:_files' ;;
 args:wallpaper-dir) _alternative 'auto:automatic:(auto)' 'dir:folder:_directories' ;;
