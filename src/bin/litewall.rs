@@ -256,6 +256,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             let (n, name) = (sel.parse().ok(), sel.trim_start_matches(r"\\.\"));
             let shown: Vec<&str> = (monitors.enumerate())
                 .filter(|(i, m)| {
+                    // Keep only the monitors the selector targets: all, 1-based index, primary or device name.
                     sel == "*"
                         || sel.eq_ignore_ascii_case("all")
                         || n == Some(i + 1)
