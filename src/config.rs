@@ -283,7 +283,7 @@ fn save_to(config: &Config, p: &Path) -> io::Result<()> {
 }
 
 /// Replaces `p` through a synced temp file and a rename, writing through symlinks.
-fn write_atomic(p: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(p: &Path, bytes: &[u8]) -> io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let mut target = p.to_path_buf();
     // Follow links by hand so a link to a not yet existing file also survives.

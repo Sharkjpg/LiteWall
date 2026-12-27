@@ -361,9 +361,30 @@ pub struct Cache {
 
 impl Cache {
     pub fn load() -> Cache {
-        let entries = std::fs::read(cache_path())
+        // Loads from the per-user cache path; `load_from` takes the path so tests can use a temp folder.
+        Cache::load_from(&cache_path())
+    }
+    /// Reads the cache at `path`. Never fails: a cache that cannot be used is empty,
+    /// and the normal re-check rebuilds the grades.
+    fn load_from(path: &Path) -> Cache {
+        let parsed = std::fs::read(path)
+            .map_err(|e| (e.kind(), e.to_string()))
+            .and_then(|b| {
+                serde_json::from_slice::<Value>(&b)
+                    .map_err(|e| (std::io::ErrorKind::InvalidData, e.to_string()))
+            });
+        // A missing file is the normal first launch; anything else is worth one log line.
+        if let Err((kind, e)) = &parsed {
+            if *kind != std::io::ErrorKind::NotFound {
+                crate::log::warn(&format!(
+                    "grade cache {} unusable ({e}); grades will be checked again",
+                    path.display()
+                ));
+            }
+        }
+        // Grades from another LiteWall version are dropped here.
+        let entries = parsed
             .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .filter(|v| v["app"].as_str() == Some(APP_VERSION))
             .and_then(|v| v.get("entries").and_then(|e| e.as_object()).cloned())
             .unwrap_or_default();
@@ -409,17 +430,26 @@ impl Cache {
         );
     }
     pub fn save(&self) -> Result<(), String> {
-        let path = cache_path();
+        // Saves to the same per-user path that `load` reads, through the atomic `save_to`.
+        self.save_to(&cache_path())
+    }
+    /// Replaces the cache at `path`. On failure the previous file stays as it was,
+    /// and the error is logged as well as returned.
+    fn save_to(&self, path: &Path) -> Result<(), String> {
         if let Some(dir) = path.parent() {
+            // Ignored on purpose: if the folder is still missing, the write reports it.
             let _ = std::fs::create_dir_all(dir);
         }
-        let tmp = path.with_extension("json.tmp");
         let body = serde_json::to_vec_pretty(
             &json!({"version": 2, "app": APP_VERSION, "entries": self.entries}),
         )
         .map_err(|e| e.to_string())?;
-        std::fs::write(&tmp, body).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+        // Synced temp file and rename, so a crash cannot leave a truncated cache.
+        crate::config::write_atomic(path, &body).map_err(|e| {
+            let msg = format!("grade cache {} not saved ({e})", path.display());
+            crate::log::warn(&msg);
+            msg
+        })
     }
 }
 
@@ -634,5 +664,69 @@ mod tests {
         let red = verdict_from_load(&Err("3D scene (.mdl models) is not supported".into()));
         assert_eq!(red.grade, Grade::Red);
         assert!(red.reasons[0].starts_with("3D scene"));
+    }
+
+    /// Empty per-test folder, so the real user config is never touched.
+    fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("litewall-{name}-{}", std::process::id()));
+        // A leftover from an earlier run with the same process id would skew listings.
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// One wallpaper and a cache holding its grade.
+    fn graded() -> (Item, Verdict, Cache) {
+        let item = Item {
+            spec: "/w/A.mp4".into(),
+            title: "A".into(),
+            stamp: "1".into(),
+            kind: "file".into(),
+            preview: None,
+            fixed: None,
+        };
+        let verdict = Verdict::new(Grade::Yellow, vec!["no sound".into()]);
+        let mut cache = Cache::default();
+        cache.put(&item, &verdict, &["#1 'a': sound".into()]);
+        (item, verdict, cache)
+    }
+
+    /// Saved grades come back unchanged and the temp file is gone.
+    #[test]
+    // Saves and reloads one graded entry, then lists the folder to catch a leftover temp file.
+    fn compat_cache_round_trip() {
+        let d = temp_dir("compat-round-trip");
+        let p = d.join("compat.json");
+        let (item, verdict, cache) = graded();
+        cache.save_to(&p).unwrap();
+        let loaded = Cache::load_from(&p);
+        assert_eq!(loaded.entries, cache.entries);
+        let got = loaded.get(&item).unwrap();
+        assert_eq!(got.grade, verdict.grade);
+        assert_eq!(got.reasons, verdict.reasons);
+        // The cache itself must be the only file in the folder.
+        let names: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["compat.json"]);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Half a file loads as an empty cache, and saving again repairs it.
+    #[test]
+    // Simulates a partly written cache, then checks that a fresh save recovers the grade.
+    fn compat_cache_truncated() {
+        let d = temp_dir("compat-truncated");
+        let p = d.join("compat.json");
+        let (item, _, cache) = graded();
+        cache.save_to(&p).unwrap();
+        // Cut the valid file in half, as an interrupted direct write would.
+        let bytes = std::fs::read(&p).unwrap();
+        std::fs::write(&p, &bytes[..bytes.len() / 2]).unwrap();
+        assert!(Cache::load_from(&p).entries.is_empty());
+        cache.save_to(&p).unwrap();
+        assert!(Cache::load_from(&p).get(&item).is_some());
+        std::fs::remove_dir_all(d).unwrap();
     }
 }
