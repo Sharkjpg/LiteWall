@@ -112,6 +112,15 @@ fn strip_trailing_commas(s: &str) -> String {
     out
 }
 
+/// Join a `project.json` relative path onto `dir`.
+///
+/// Workshop items are authored on Windows and may use `\\` as the separator, which Linux
+/// would otherwise read as part of a single file name.
+pub(crate) fn join_rel(dir: &Path, rel: &str) -> PathBuf {
+    // Normalize first, so that `join` sees every directory level.
+    dir.join(rel.replace('\\', "/"))
+}
+
 pub fn parse_project(dir: &Path, json: &[u8], source: Source) -> Result<Preset, String> {
     let v =
         parse_json_lenient(json).map_err(|e| format!("{}: project.json: {e}", dir.display()))?;
@@ -160,7 +169,8 @@ pub fn parse_project(dir: &Path, json: &[u8], source: Source) -> Result<Preset, 
     };
     let title = str_field("title").unwrap_or_else(|| id.clone());
     let preview = str_field("preview")
-        .map(|p| dir.join(p))
+        // The preview may sit in a subfolder written with either separator.
+        .map(|p| join_rel(dir, &p))
         .filter(|p| p.is_file());
     let tags = v
         .get("tags")
@@ -209,7 +219,8 @@ impl Preset {
     }
 
     pub fn entry_path(&self) -> Option<PathBuf> {
-        self.file.as_ref().map(|f| self.dir.join(f))
+        // `file` keeps its authored spelling; only the resolved path is normalized.
+        self.file.as_ref().map(|f| join_rel(&self.dir, f))
     }
 }
 
@@ -290,6 +301,22 @@ mod tests {
         assert_eq!(v.tags, vec!["Anime"]);
         assert_eq!(v.support(), Support::Yes);
         assert_eq!(v.entry_path().unwrap(), Path::new(DIR).join("clip.mp4"));
+    }
+
+    /// A backslash-separated `file` and `preview` resolve to files in subfolders.
+    #[test]
+    fn backslash_paths_resolve_to_nested_files() {
+        // A real folder is needed: `preview` is only kept when the file exists.
+        let dir = std::env::temp_dir().join(format!("litewall-rel-{}", std::process::id()));
+        let nested = dir.join("sub");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("preview.jpg"), b"x").unwrap();
+        // `\\` is one backslash once the JSON string is decoded.
+        let json = br#"{"type":"video","file":"sub\\clip.mp4","preview":"sub\\preview.jpg"}"#;
+        let v = parse_project(&dir, json, Source::Local).unwrap();
+        assert_eq!(v.entry_path(), Some(nested.join("clip.mp4")));
+        assert_eq!(v.preview, Some(nested.join("preview.jpg")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

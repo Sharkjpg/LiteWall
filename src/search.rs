@@ -323,7 +323,8 @@ fn preset_meta(dir: &Path, depth: u32) -> Meta {
             Some(None) => m.dynamic = true,
             None => {}
         },
-        "Video" => m.size = file.and_then(|f| video_size(&dir.join(f))),
+        // `file` may use Windows separators, so resolve it the same way the loader does.
+        "Video" => m.size = file.and_then(|f| video_size(&crate::we::project::join_rel(dir, &f))),
         "Preset" if depth == 0 => {
             // A preset reuses another workshop item: it shares that item's resolution.
             if let Some(base) = dependency.and_then(|d| Some(dir.parent()?.join(d))) {
@@ -1005,8 +1006,8 @@ mod tests {
         assert_eq!(f.resolutions.last().unwrap().0, "Dynamic resolution");
     }
 
-    #[test]
-    fn mp4_header_size() {
+    /// The smallest MP4 whose header reports 1280x720.
+    fn mp4_720p() -> Vec<u8> {
         // ftyp + moov(trak(tkhd v0 with 1280x720))
         let mut tkhd = vec![0u8; 84];
         tkhd[40..44].copy_from_slice(&0x0001_0000u32.to_be_bytes()); // matrix a = 1.0
@@ -1022,11 +1023,33 @@ mod tests {
         let mut file = wrap(b"ftyp", b"isom\0\0\0\0");
         file.extend(wrap(b"mdat", &[0u8; 100]));
         file.extend(moov);
+        file
+    }
+
+    #[test]
+    fn mp4_header_size() {
         let dir = std::env::temp_dir().join(format!("lw-search-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("a.mp4");
-        std::fs::write(&p, file).unwrap();
+        std::fs::write(&p, mp4_720p()).unwrap();
         assert_eq!(video_size(&p), Some((1280, 720)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A video preset whose `file` uses a backslash still reports its dimensions.
+    #[test]
+    fn video_preset_with_backslash_file_has_size() {
+        // Its own folder, so that it cannot race the cleanup in `mp4_header_size`.
+        let dir = std::env::temp_dir().join(format!("lw-search-rel-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub").join("clip.mp4"), mp4_720p()).unwrap();
+        // `\\` is one backslash once the JSON string is decoded.
+        std::fs::write(
+            dir.join("project.json"),
+            br#"{"type":"video","file":"sub\\clip.mp4"}"#,
+        )
+        .unwrap();
+        assert_eq!(preset_meta(&dir, 0).size, Some((1280, 720)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
