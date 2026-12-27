@@ -10,6 +10,8 @@ set -l commands set random clear playlist pause resume toggle list status vram r
 complete -c litewall -n __fish_use_subcommand -a "$commands"
 for cmd in set random clear playlist snapshot; complete -c litewall -n "__litewall_at $cmd -eq 2" -a 'primary all'; end
 complete -c litewall -n '__litewall_at playlist -eq 3' -a stop
+# `random` takes one wallpaper type, before or after the monitor.
+complete -c litewall -n '__litewall_at random -ge 2' -l type -xa 'video scene web'
 complete -c litewall -n '__litewall_at completions -eq 2' -a powershell
 complete -c litewall -n '__litewall_at set -ge 3; or __litewall_at playlist -ge 4; or __litewall_at snapshot -eq 3' -F
 complete -c litewall -n '__litewall_at wallpaper-dir -eq 2' -a 'auto (__fish_complete_directories)'

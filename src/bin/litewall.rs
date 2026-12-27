@@ -39,7 +39,7 @@ const USAGE: &str = "LiteWall - native live wallpaper engine
 
 USAGE:
   litewall set <monitor> <path|folder|workshop:ID> [--fit cover|contain|stretch]
-  litewall random [monitor]        set a random green-graded wallpaper (default: all)
+  litewall random [monitor] [--type video|scene|web]   set a random green-graded wallpaper (default: all)
   litewall clear <monitor>
   litewall playlist <monitor> <seconds> <wallpaper>... [--random] | playlist <monitor> stop
   litewall pause | resume | toggle
@@ -239,7 +239,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         #[cfg(target_os = "linux")]
         "random" => {
             // Raw arguments, so flags and extra words fail before any IPC.
-            let sel = parse_random(&args[1..])?;
+            let (sel, kind) = parse_random(&args[1..])?;
             let cfg = litewall::config::Config::load();
             let cache = litewall::compat::Cache::load();
             // Same items and cached grades as `compat --json`; nothing is graded here.
@@ -247,9 +247,8 @@ fn run(args: &[String]) -> Result<i32, String> {
                 .map(|i| json!({"title": i.title, "type": i.kind, "spec": i.spec, "grade": cache.verdict(i).grade.as_str()}))
                 .collect();
             let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
-            // With nothing green this fails here, before the daemon is started or asked anything.
-            let none = "no green-graded wallpaper available; run `litewall compat`";
-            pick_random(&library, cfg.web_wallpapers, &[], seed).ok_or(none)?;
+            // With nothing to pick this fails here, before the daemon is started or asked anything.
+            let library = random_pool(library, kind, cfg.web_wallpapers)?;
             // Autostart as `set` does. Match like `resolve_selector`; `set` rejects bad ones.
             let status = send(json!({"cmd": "status"}), true)?;
             let monitors = status["monitors"].as_array().into_iter().flatten();
@@ -264,12 +263,16 @@ fn run(args: &[String]) -> Result<i32, String> {
                 })
                 .map(|(_, m)| m["wallpaper"].as_str().unwrap_or(""))
                 .collect();
-            let hit = pick_random(&library, cfg.web_wallpapers, &shown, seed).ok_or(none)?;
+            // `random_pool` left something to pick, so this error is only a safeguard.
+            let hit =
+                pick_random(&library, cfg.web_wallpapers, &shown, seed).ok_or("nothing to pick")?;
             let title = hit["title"].as_str().unwrap_or("?");
             let spec = hit["spec"].as_str().unwrap_or("");
             // Every target already shows it (the only candidate): leave the desktop alone.
             if !shown.is_empty() && shown.iter().all(|s| same_wallpaper(s, spec)) {
-                println!("keeping {title}: it is the only green wallpaper");
+                // Say which kind is meant: other types may well have more green entries.
+                let kind = kind.map_or(String::new(), |k| format!("{k} "));
+                println!("keeping {title}: it is the only green {kind}wallpaper");
                 return Ok(0);
             }
             let set = json!({"cmd": "set", "monitor": sel, "path": spec});
@@ -707,14 +710,54 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
 }
 
-/// The trimmed selector of `litewall random [monitor]`, "all" by default; blanks and flags fail.
+/// `litewall random [monitor] [--type T]`: the trimmed selector ("all" by default) and the type.
 #[cfg(target_os = "linux")]
-fn parse_random(words: &[String]) -> Result<&str, String> {
-    match words {
-        [cmd] if cmd == "random" => Ok("all"),
-        [cmd, m] if cmd == "random" && !m.trim().is_empty() && !m.starts_with('-') => Ok(m.trim()),
-        _ => Err("usage: litewall random [monitor]".into()),
+fn parse_random(words: &[String]) -> Result<(&str, Option<&str>), String> {
+    // One usage line for every mistake, so a bad `--type` always names the three values.
+    let usage = || "usage: litewall random [monitor] [--type video|scene|web]".to_string();
+    let mut rest = words.iter().map(String::as_str);
+    if rest.next() != Some("random") {
+        return Err(usage());
     }
+    let (mut sel, mut kind) = (None, None);
+    while let Some(word) = rest.next() {
+        // A first `--type` takes the next word, which must be one of the three values.
+        if word == "--type" && kind.is_none() {
+            let value = rest
+                .next()
+                .filter(|v| matches!(*v, "video" | "scene" | "web"));
+            kind = Some(value.ok_or_else(usage)?);
+        // Otherwise only one monitor word is left; blanks, flags and repeats fail.
+        } else if sel.is_none() && !word.trim().is_empty() && !word.starts_with('-') {
+            sel = Some(word.trim());
+        } else {
+            return Err(usage());
+        }
+    }
+    Ok((sel.unwrap_or("all"), kind))
+}
+
+/// The entries of the asked type (all without one); fails when none of them can be picked.
+#[cfg(target_os = "linux")]
+fn random_pool(mut list: Vec<Value>, kind: Option<&str>, web: bool) -> Result<Vec<Value>, String> {
+    // Web stays opt-in. `web on` is Windows only so far, so the hint must say that too.
+    if kind == Some("web") && !web {
+        return Err(
+            "web wallpapers are off; run `litewall web on` (not yet supported on Linux)".into(),
+        );
+    }
+    // `type` is the value `compat --json` reports.
+    if let Some(k) = kind {
+        list.retain(|c| c["type"] == k);
+    }
+    // Ask the picker itself, so "nothing to pick" means the same as for the real pick.
+    if pick_random(&list, web, &[], 0).is_none() {
+        let kind = kind.map_or(String::new(), |k| format!("{k} "));
+        return Err(format!(
+            "no green-graded {kind}wallpaper available; run `litewall compat`"
+        ));
+    }
+    Ok(list)
 }
 
 /// Whether an assigned path or `workshop:ID` is `spec`, by whole path parts (3 is not 13).
@@ -958,6 +1001,40 @@ mod tests {
         assert!(parse_random(&words("random")).is_ok());
         for bad in ["random ", "random -h", "random 1 2", "--json random"] {
             assert!(parse_random(&words(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    // Each type keeps only its own green entries; `web` needs the opt-in.
+    fn random_type_filters_pool_and_names_it_when_empty() {
+        let item = |kind: &str| json!({"grade": "green", "type": kind, "spec": kind});
+        let list = vec![item("video"), item("scene"), item("web")];
+        for kind in ["video", "scene", "web"] {
+            let pool = random_pool(list.clone(), Some(kind), true).unwrap();
+            assert_eq!(pool, [item(kind)]);
+        }
+        // The error names the missing type; the web hint wins while the opt-in is off.
+        let error = random_pool(vec![item("video")], Some("scene"), false).unwrap_err();
+        assert!(error.contains("green-graded scene wallpaper"), "{error}");
+        let error = random_pool(list, Some("web"), false).unwrap_err();
+        assert!(error.contains("`litewall web on`"), "{error}");
+    }
+
+    #[test]
+    // `--type` may come before or after the monitor; missing, unknown or repeated values fail.
+    fn random_type_parses_both_orders_and_rejects_bad_values() {
+        let words = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        for line in ["random 2 --type web", "random --type web 2"] {
+            assert_eq!(parse_random(&words(line)), Ok(("2", Some("web"))));
+        }
+        for bad in [
+            "--type",
+            "--type gif",
+            "--type video --type scene",
+            "--type 2",
+        ] {
+            let error = parse_random(&words(&format!("random {bad}"))).unwrap_err();
+            assert!(error.contains("video|scene|web"), "{error}");
         }
     }
 

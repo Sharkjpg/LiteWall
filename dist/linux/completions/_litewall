@@ -6,7 +6,9 @@ local -a fit=('--fit[scaling]:fit:(cover contain stretch)') mon=('1:monitor:(pri
 _arguments -C '1:command:(set random clear playlist pause resume toggle list status vram reload wallpaper-dir detect search plasma battery start stop snapshot presets compat shaders smoke completions help)' '*::argument:->args' && return
 case $state:$words[1] in
 args:set) _arguments $fit $mon '2:wallpaper:_files' ;;
-args:clear | args:random) _arguments $mon ;;
+args:clear) _arguments $mon ;;
+# `random` also takes a wallpaper type, before or after the monitor.
+args:random) _arguments '--type[kind]:type:(video scene web)' $mon ;;
 args:playlist) _arguments $fit --random $mon '2:seconds or stop:(stop)' '*:wallpaper:_files' ;;
 args:snapshot) _arguments $mon '2:output image:_files' ;;
 args:wallpaper-dir) _alternative 'auto:automatic:(auto)' 'dir:folder:_directories' ;;
