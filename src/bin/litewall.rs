@@ -236,6 +236,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 false,
             )?))
         }
+        // `random`: pick a green-graded library entry and apply it; built on Linux only.
         #[cfg(target_os = "linux")]
         "random" => {
             // Raw arguments, so flags and extra words fail before any IPC.
@@ -708,6 +709,7 @@ fn run(args: &[String]) -> Result<i32, String> {
 
 /// The selector of `litewall random [monitor]`, "all" by default; blanks and flags are errors.
 #[cfg(target_os = "linux")]
+// Takes the arguments including the command word and returns the trimmed monitor selector.
 fn parse_random(words: &[String]) -> Result<&str, String> {
     match words {
         [cmd] if cmd == "random" => Ok("all"),
@@ -718,6 +720,7 @@ fn parse_random(words: &[String]) -> Result<&str, String> {
 
 /// Whether an assigned folder, file or `workshop:ID` (folder named ID) is the entry `spec`.
 #[cfg(target_os = "linux")]
+// Compares whole path components, so a `workshop:3` assignment does not match folder `/w/13`.
 fn same_wallpaper(assigned: &str, spec: &str) -> bool {
     let tail = assigned.strip_prefix("workshop:").unwrap_or(assigned);
     // Every path ends with the empty one, so a monitor showing nothing needs the first test.
@@ -726,6 +729,7 @@ fn same_wallpaper(assigned: &str, spec: &str) -> bool {
 
 /// Pick a green entry by `seed`, avoiding those shown `now` unless nothing else is; `None` if none.
 #[cfg(target_os = "linux")]
+// The seed indexes the filtered pool, so the caller supplies randomness and tests stay repeatable.
 fn pick_random<'a>(list: &'a [Value], web: bool, now: &[&str], seed: u128) -> Option<&'a Value> {
     // Web entries count only with the opt-in on.
     let mut pool: Vec<&Value> = (list.iter())
@@ -942,6 +946,7 @@ mod tests {
             json!({"grade": "green", "type": "scene", "spec": "/w/4"}),
         ];
         let pick = |list, web, now, seed| pick_random(list, web, &[now], seed);
+        // The shown entry is skipped however it is spelled: path, trailing slash or `workshop:ID`.
         for (seed, now) in [(0, "/w/3"), (1, "/w/3/"), (2, "workshop:3")] {
             assert_eq!(pick(&list[..], false, now, seed).unwrap()["spec"], "/w/4");
         }
