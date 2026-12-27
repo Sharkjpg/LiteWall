@@ -236,7 +236,6 @@ fn run(args: &[String]) -> Result<i32, String> {
                 false,
             )?))
         }
-        // `random`: pick a green-graded library entry and apply it; built on Linux only.
         #[cfg(target_os = "linux")]
         "random" => {
             // Raw arguments, so flags and extra words fail before any IPC.
@@ -249,21 +248,23 @@ fn run(args: &[String]) -> Result<i32, String> {
                 .collect();
             let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
             // With nothing green this fails here, before the daemon is started or asked anything.
-            pick_random(&library, cfg.web_wallpapers, &[], seed).ok_or("no green; run compat")?;
-            // Autostart as `set` does. An unknown selector matches no monitor here: `set` rejects it.
+            let none = "no green-graded wallpaper available; run `litewall compat`";
+            pick_random(&library, cfg.web_wallpapers, &[], seed).ok_or(none)?;
+            // Autostart as `set` does. Match like `resolve_selector`; `set` rejects bad ones.
             let status = send(json!({"cmd": "status"}), true)?;
             let monitors = status["monitors"].as_array().into_iter().flatten();
+            let (n, name) = (sel.parse().ok(), sel.trim_start_matches(r"\\.\"));
             let shown: Vec<&str> = (monitors.enumerate())
                 .filter(|(i, m)| {
-                    matches!(sel, "all" | "*")
-                        || sel == (i + 1).to_string()
+                    sel == "*"
+                        || sel.eq_ignore_ascii_case("all")
+                        || n == Some(i + 1)
                         || sel.eq_ignore_ascii_case("primary") && m["primary"] == true
-                        || sel.eq_ignore_ascii_case(m["device"].as_str().unwrap_or(""))
+                        || name.eq_ignore_ascii_case(m["device"].as_str().unwrap_or(""))
                 })
                 .map(|(_, m)| m["wallpaper"].as_str().unwrap_or(""))
                 .collect();
-            let hit =
-                pick_random(&library, cfg.web_wallpapers, &shown, seed).ok_or("none green")?;
+            let hit = pick_random(&library, cfg.web_wallpapers, &shown, seed).ok_or(none)?;
             let title = hit["title"].as_str().unwrap_or("?");
             let spec = hit["spec"].as_str().unwrap_or("");
             // Every target already shows it (the only candidate): leave the desktop alone.
@@ -271,7 +272,6 @@ fn run(args: &[String]) -> Result<i32, String> {
                 println!("keeping {title}: it is the only green wallpaper");
                 return Ok(0);
             }
-            // Report the daemon's reply as `set` does, then the chosen title on success.
             let set = json!({"cmd": "set", "monitor": sel, "path": spec});
             let code = print_resp(&send(set, true)?);
             if code == 0 {
@@ -707,9 +707,8 @@ fn run(args: &[String]) -> Result<i32, String> {
     }
 }
 
-/// The selector of `litewall random [monitor]`, "all" by default; blanks and flags are errors.
+/// The trimmed selector of `litewall random [monitor]`, "all" by default; blanks and flags fail.
 #[cfg(target_os = "linux")]
-// Takes the arguments including the command word and returns the trimmed monitor selector.
 fn parse_random(words: &[String]) -> Result<&str, String> {
     match words {
         [cmd] if cmd == "random" => Ok("all"),
@@ -718,20 +717,17 @@ fn parse_random(words: &[String]) -> Result<&str, String> {
     }
 }
 
-/// Whether an assigned folder, file or `workshop:ID` (folder named ID) is the entry `spec`.
+/// Whether an assigned path or `workshop:ID` is `spec`, by whole path parts (3 is not 13).
 #[cfg(target_os = "linux")]
-// Compares whole path components, so a `workshop:3` assignment does not match folder `/w/13`.
 fn same_wallpaper(assigned: &str, spec: &str) -> bool {
     let tail = assigned.strip_prefix("workshop:").unwrap_or(assigned);
     // Every path ends with the empty one, so a monitor showing nothing needs the first test.
     !tail.is_empty() && Path::new(spec).ends_with(tail)
 }
 
-/// Pick a green entry by `seed`, avoiding those shown `now` unless nothing else is; `None` if none.
+/// Pick a green (web only if `web`) entry by `seed`, avoiding those shown `now` if possible.
 #[cfg(target_os = "linux")]
-// The seed indexes the filtered pool, so the caller supplies randomness and tests stay repeatable.
 fn pick_random<'a>(list: &'a [Value], web: bool, now: &[&str], seed: u128) -> Option<&'a Value> {
-    // Web entries count only with the opt-in on.
     let mut pool: Vec<&Value> = (list.iter())
         .filter(|c| c["grade"] == "green" && (web || c["type"] != "web"))
         .collect();
@@ -739,7 +735,6 @@ fn pick_random<'a>(list: &'a [Value], web: bool, now: &[&str], seed: u128) -> Op
         let spec = c["spec"].as_str().unwrap_or("");
         now.iter().any(|s| same_wallpaper(s, spec))
     };
-    // Drop what is on screen only if something else remains.
     if pool.iter().any(|c| !shown(c)) {
         pool.retain(|c| !shown(c));
     }
