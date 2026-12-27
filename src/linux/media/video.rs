@@ -582,8 +582,10 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert!(v.frames_shown - first > 60, "video did not play");
+        // The regression stalls for ~200 ms. CPU contention alone (parallel tests, software
+        // rendering) reaches 50-95 ms, so the limit sits between the two.
         assert!(
-            worst < Duration::from_millis(50),
+            worst < Duration::from_millis(150),
             "update() blocked for {worst:?}"
         );
     }
